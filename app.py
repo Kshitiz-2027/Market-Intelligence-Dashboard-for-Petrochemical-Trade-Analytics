@@ -2510,7 +2510,7 @@ if page == "Overview":
                 "The chart groups smaller contributors into Other contributors when necessary; the table retains every group."
             )
 
-    st.write("")
+
     section("04 / LEADING MARKETS", "Which named markets have the largest recorded values?", "Aggregate labels are excluded from the ranking. Change the live scope above to recalculate these rankings.")
     top_markets = partner_totals.head(top_partner_count).sort_values("Value_USD_Mn")
     if not top_markets.empty:
@@ -2523,6 +2523,183 @@ if page == "Overview":
         fig.update_layout(coloraxis_showscale=False, yaxis_title="", xaxis_title="Value (US$ billion)")
         render_chart(fig, "overview_top_markets", 400, legend=False)
 
+    # COMMIT 20: TRADE SEASONALITY EXPLORER
+    st.write("")
+    section(
+        "05 / SEASONALITY",
+        "When does trade typically strengthen?",
+        "Explore recurring monthly patterns across the available reporting years. The selected year is excluded from its historical benchmark; results describe past patterns and are not forecasts.",
+    )
+    season_controls = st.columns([1.1, 1.2, 1.0], gap="medium")
+    with season_controls[0]:
+        season_dimension = st.selectbox(
+            "Seasonality scope",
+            ["Overall", "Commodity", "Partner market"],
+            key="seasonality_dimension_main",
+        )
+    with season_controls[1]:
+        season_flow = st.selectbox(
+            "Seasonality trade flow",
+            ["All loaded flows"] + available_flows,
+            key="seasonality_flow_main",
+            help="All loaded flows combines recorded values; it is not a net import/export balance.",
+        )
+
+    season_base = data[
+        data["Commodity"].isin(selected_commodities)
+        & data["Commodity Category"].isin(selected_categories)
+    ].copy()
+    if season_flow != "All loaded flows":
+        season_base = season_base[season_base["Trade Flow"] == season_flow].copy()
+
+    season_entity = None
+    if season_dimension == "Commodity":
+        season_entities = sorted(season_base["Commodity"].dropna().unique().tolist())
+        if season_entities:
+            with season_controls[2]:
+                default_idx = season_entities.index(leader["Commodity"]) if leader is not None and leader["Commodity"] in season_entities else 0
+                season_entity = st.selectbox("Commodity", season_entities, index=default_idx, key="seasonality_commodity_main")
+            season_base = season_base[season_base["Commodity"] == season_entity].copy()
+    elif season_dimension == "Partner market":
+        season_base = named_rows(season_base)
+        season_entities = sorted(season_base["DisplayCountry"].dropna().unique().tolist())
+        if season_entities:
+            default_market_idx = season_entities.index(selected_market) if selected_market in season_entities else 0
+            with season_controls[2]:
+                season_entity = st.selectbox("Partner market", season_entities, index=default_market_idx, key="seasonality_market_main")
+            season_base = season_base[season_base["DisplayCountry"] == season_entity].copy()
+        else:
+            with season_controls[2]:
+                st.selectbox("Partner market", ["No named markets available"], disabled=True, key="seasonality_market_empty")
+    else:
+        with season_controls[2]:
+            st.caption("All selected commodities and partner markets")
+
+    if season_base.empty:
+        st.info("No records are available for this seasonality scope. Try another commodity, partner market or trade flow.")
+    else:
+        season_year_month = (
+            season_base.groupby(["Year", "MonthNum"], as_index=False)["Value_USD_Mn"]
+            .sum()
+            .query("MonthNum >= 1 and MonthNum <= 12")
+        )
+        season_year_month["Month"] = season_year_month["MonthNum"].map(lambda n: MONTH_ORDER[int(n) - 1])
+        season_year_month["Year"] = season_year_month["Year"].astype(int)
+        season_year_month["Year total"] = season_year_month.groupby("Year")["Value_USD_Mn"].transform("sum")
+        season_year_month["Monthly share (%)"] = np.where(
+            season_year_month["Year total"] > 0,
+            season_year_month["Value_USD_Mn"] / season_year_month["Year total"] * 100,
+            np.nan,
+        )
+
+        season_history = season_year_month[season_year_month["Year"] != selected_year].copy()
+        season_current = season_year_month[season_year_month["Year"] == selected_year].copy()
+        if season_history.empty:
+            st.info("At least one reporting year other than the selected year is needed to calculate a historical seasonal benchmark.")
+        else:
+            history_monthly = (
+                season_history.groupby("MonthNum", as_index=False)
+                .agg(**{
+                    "Historical average value (US$ M)": ("Value_USD_Mn", "mean"),
+                    "Historical average share (%)": ("Monthly share (%)", "mean"),
+                    "Years represented": ("Year", "nunique"),
+                })
+            )
+            current_monthly = season_current[["MonthNum", "Value_USD_Mn", "Monthly share (%)"]].rename(
+                columns={
+                    "Value_USD_Mn": "Selected-year value (US$ M)",
+                    "Monthly share (%)": "Selected-year share (%)",
+                }
+            )
+            season_comparison = pd.DataFrame({"MonthNum": range(1, 13)})
+            season_comparison = season_comparison.merge(history_monthly, on="MonthNum", how="left")
+            season_comparison = season_comparison.merge(current_monthly, on="MonthNum", how="left")
+            season_comparison["Month"] = season_comparison["MonthNum"].map(lambda n: MONTH_ORDER[int(n) - 1])
+
+            available_benchmark = season_comparison.dropna(subset=["Historical average share (%)"])
+            if available_benchmark.empty:
+                st.info("Historical monthly values are not sufficient to build a seasonal profile.")
+            else:
+                strongest = available_benchmark.loc[available_benchmark["Historical average share (%)"].idxmax()]
+                weakest = available_benchmark.loc[available_benchmark["Historical average share (%)"].idxmin()]
+                kpi_a, kpi_b, kpi_c = st.columns(3, gap="medium")
+                with kpi_a:
+                    kpi_card("HISTORICALLY STRONGEST MONTH", strongest["Month"], f"Average share: {strongest['Historical average share (%)']:.1f}%", TEAL)
+                with kpi_b:
+                    kpi_card("HISTORICALLY WEAKEST MONTH", weakest["Month"], f"Average share: {weakest['Historical average share (%)']:.1f}%", "#E0B15A")
+                with kpi_c:
+                    kpi_card("HISTORICAL BASELINE", f"{season_history['Year'].nunique()} years", "Selected year excluded", "#365B78")
+
+                season_heat = season_year_month.pivot(
+                    index="Year", columns="MonthNum", values="Monthly share (%)"
+                ).reindex(columns=range(1, 13))
+                season_heat.columns = MONTH_ORDER
+                heat_fig = go.Figure(
+                    go.Heatmap(
+                        z=season_heat.values,
+                        x=MONTH_ORDER,
+                        y=season_heat.index.astype(str).tolist(),
+                        colorscale=[[0, "#25364D"], [0.5, "#397F83"], [1, TEAL]],
+                        colorbar=dict(title="Share (%)"),
+                        hovertemplate="Year %{y}<br>%{x}<br>Share: %{z:.2f}%<extra></extra>",
+                        connectgaps=False,
+                    )
+                )
+                heat_fig.update_layout(title="Monthly share of each year's recorded value", xaxis_title="Month", yaxis_title="Reporting year")
+                render_chart(heat_fig, "overview_seasonality_heatmap", max(330, 28 * len(season_heat) + 110), legend=False)
+
+                profile_fig = go.Figure()
+                profile_fig.add_trace(go.Bar(
+                    x=season_comparison["Month"],
+                    y=season_comparison["Historical average share (%)"],
+                    name="Historical average",
+                    marker_color="#6FA7F8",
+                    hovertemplate="%{x}<br>Historical average: %{y:.2f}%<extra></extra>",
+                ))
+                profile_fig.add_trace(go.Scatter(
+                    x=season_comparison["Month"],
+                    y=season_comparison["Selected-year share (%)"],
+                    name=f"{selected_year}",
+                    mode="lines+markers",
+                    line=dict(color=TEAL, width=3),
+                    marker=dict(size=8),
+                    connectgaps=False,
+                    hovertemplate="%{x}<br>Selected year: %{y:.2f}%<extra></extra>",
+                ))
+                profile_fig.update_layout(
+                    title=f"{selected_year} monthly profile vs. historical average",
+                    xaxis_title="Month",
+                    yaxis_title="Share of year's recorded value (%)",
+                    barmode="group",
+                )
+                render_chart(profile_fig, "overview_seasonality_profile", 390)
+
+                season_table = season_comparison[[
+                    "Month", "Selected-year value (US$ M)", "Historical average value (US$ M)",
+                    "Selected-year share (%)", "Historical average share (%)", "Years represented",
+                ]].copy()
+                st.dataframe(
+                    season_table,
+                    use_container_width=True,
+                    hide_index=True,
+                    column_config={
+                        "Selected-year value (US$ M)": st.column_config.NumberColumn(format="$%.1fM"),
+                        "Historical average value (US$ M)": st.column_config.NumberColumn(format="$%.1fM"),
+                        "Selected-year share (%)": st.column_config.NumberColumn(format="%.2f%%"),
+                        "Historical average share (%)": st.column_config.NumberColumn(format="%.2f%%"),
+                        "Years represented": st.column_config.NumberColumn(format="%d"),
+                    },
+                )
+                scope_label = season_dimension if season_dimension == "Overall" else f"{season_dimension}: {season_entity}"
+                st.caption(
+                    f"Scope: {scope_label} · Flow: {season_flow}. Monthly shares are calculated within each reporting year's available records. "
+                    "Missing months remain blank rather than being treated as zero. The historical benchmark is the unweighted average of annual monthly shares, excluding the selected year."
+                )
+                if season_flow == "All loaded flows" and len(available_flows) > 1:
+                    st.caption("Combined flows show the sum of loaded recorded values, not a net import/export balance.")
+
+
+    st.write("")
     st.write("")
     section("SCENARIO LAB", "Test a what-if change for one commodity", "Adjust the growth assumption to see how a hypothetical change would affect the selected-period value. This is a sensitivity exercise, not a forecast.")
     with st.container(border=True):
