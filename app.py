@@ -612,6 +612,53 @@ div[data-testid="stPlotlyChart"]:active {
   box-shadow: 0 0 0 2px rgba(85,215,196,.10), 0 14px 34px rgba(0,0,0,.25) !important;
   transition-duration: .08s !important;
 }
+
+/* COMMIT 21: WELCOME PAGE REDESIGN */
+.landing-shell { max-width: 1420px !important; color:#17243A !important; }
+.landing-topline { border:0 !important; padding:.15rem .15rem 1.15rem !important; margin-bottom:.35rem !important; }
+.landing-brand { color:#EAF0F8 !important; font-size:.98rem !important; letter-spacing:-.02em !important; }
+.landing-brand-mark { background:#E7EBF5 !important; color:#243B72 !important; border:0 !important; border-radius:11px !important; box-shadow:none !important; }
+.landing-brand small { color:#8FA0B7 !important; }
+.landing-top-status { color:#91A3BA !important; font-size:.67rem !important; letter-spacing:.12em !important; }
+.landing-hero {
+  display:grid !important; grid-template-columns:minmax(0,1.35fr) minmax(260px,.65fr) !important;
+  gap:2rem !important; min-height:0 !important; padding:clamp(1.5rem,3.6vw,3.1rem) !important;
+  border:1px solid #DCE2EC !important; border-left:0 !important; border-radius:22px !important;
+  background:linear-gradient(125deg,#F4F5F8 0%,#E9EDF5 58%,#E4EAF4 100%) !important;
+  color:#18263D !important; box-shadow:0 24px 60px rgba(0,0,0,.22) !important;
+  animation:fadeSlideIn .38s ease both !important;
+}
+.landing-hero:before { width:340px !important; height:340px !important; right:-130px !important; top:-205px !important; border-color:rgba(58,91,166,.18) !important; box-shadow:0 0 0 42px rgba(58,91,166,.035),0 0 0 90px rgba(58,91,166,.025) !important; }
+.landing-kicker { color:#3D5FA8 !important; font-size:.68rem !important; letter-spacing:.16em !important; margin-bottom:1rem !important; }
+.landing-title { color:#17243A !important; max-width:760px !important; font-size:clamp(2.25rem,4.2vw,4rem) !important; line-height:1.04 !important; letter-spacing:-.06em !important; margin-bottom:1rem !important; }
+.landing-title span { color:#4268B2 !important; }
+.landing-copy { color:#536176 !important; max-width:720px !important; font-size:.97rem !important; line-height:1.72 !important; }
+.landing-chips { margin-top:1.25rem !important; }
+.landing-chip { color:#42516A !important; background:rgba(255,255,255,.68) !important; border:1px solid #D3DAE6 !important; border-radius:7px !important; padding:.4rem .65rem !important; font-size:.72rem !important; }
+.landing-aside { align-self:stretch !important; justify-content:flex-start !important; padding:1.35rem !important; background:#18263D !important; border:1px solid #263957 !important; border-radius:16px !important; box-shadow:0 14px 28px rgba(22,36,60,.12) !important; }
+.landing-aside-title { color:#AFC2E6 !important; font-size:.66rem !important; letter-spacing:.15em !important; margin-bottom:.6rem !important; }
+.landing-question { padding:.8rem 0 !important; border-bottom:1px solid rgba(221,231,247,.13) !important; }
+.landing-question-title { color:#F2F5FA !important; font-size:.9rem !important; }
+.landing-question-copy { color:#AAB8CD !important; font-size:.77rem !important; }
+.landing-stat { background:#131F33 !important; border:1px solid #273A58 !important; border-radius:13px !important; padding:1rem 1.05rem !important; min-height:105px !important; box-shadow:none !important; }
+.landing-stat-label { color:#8FA3C0 !important; font-size:.64rem !important; letter-spacing:.12em !important; }
+.landing-stat-value { color:#F2F5FA !important; font-size:1.5rem !important; margin:.3rem 0 !important; }
+.landing-stat-foot { color:#91A1B7 !important; font-size:.7rem !important; }
+.landing-section-title { color:#F0F4FA !important; font-size:1.25rem !important; margin:1.8rem 0 .25rem !important; }
+.landing-section-copy { color:#94A5BC !important; font-size:.82rem !important; margin-bottom:.9rem !important; }
+.landing-feature { min-height:155px !important; background:#131F33 !important; border:1px solid #273A58 !important; border-radius:14px !important; padding:1.1rem !important; box-shadow:none !important; }
+.landing-feature-icon { background:#243654 !important; color:#B7C9EC !important; border:1px solid #344B70 !important; border-radius:9px !important; }
+.landing-feature-title { color:#F0F4FA !important; font-size:.94rem !important; }
+.landing-feature-copy { color:#9EADC2 !important; font-size:.77rem !important; line-height:1.5 !important; }
+.landing-workflow { background:#131F33 !important; border:1px solid #273A58 !important; border-radius:13px !important; box-shadow:none !important; }
+.landing-workflow-num { color:#AFC2E6 !important; }
+.landing-workflow-title { color:#F0F4FA !important; }
+.landing-workflow-copy { color:#9EADC2 !important; }
+.landing-bottom { border-top:1px solid #263750 !important; color:#8294AD !important; }
+/* Dedicated welcome-page actions: clear hierarchy and no squeezed button columns. */
+.landing-actions [data-testid="stButton"] > button { min-height:3rem !important; border-radius:9px !important; }
+@media(max-width:900px) { .landing-hero { grid-template-columns:1fr !important; } .landing-title { font-size:2.35rem !important; } .landing-top-status { display:none !important; } }
+
 </style>
 """, unsafe_allow_html=True)
 
@@ -1346,13 +1393,12 @@ def build_partner_comparison_report(summary, monthly, commodity, metadata):
 
 # =============================================================================
 # Landing / welcome page (shown before the analytics workspace)
+# COMMIT 21: redesigned as a compact product entry point with direct navigation.
 # =============================================================================
 if "petrotrade_workspace_entered" not in st.session_state:
     st.session_state["petrotrade_workspace_entered"] = False
 
 if not st.session_state["petrotrade_workspace_entered"]:
-    # Use the real local CSV for a compact preview, but do not label its
-    # direction as imports or exports unless the user verifies the source query.
     preview = None
     preview_error = None
     if DATA_FILE.exists():
@@ -1370,131 +1416,106 @@ if not st.session_state["petrotrade_workspace_entered"]:
         preview_value = float(preview_latest["Value_USD_Mn"].sum())
         preview_partners = int(named_rows(preview_latest).loc[lambda x: x["Value_USD_Mn"] > 0, "DisplayCountry"].nunique())
         preview_hs = int(preview["HS Code"].nunique())
-        preview_year_text = f"{preview_year} · {preview_months} month{'s' if preview_months != 1 else ''}"
+        preview_year_text = f"{preview_year} · {preview_months}/12 months"
         preview_value_text = fmt_money_mn(preview_value)
         preview_partner_text = f"{preview_partners:,}"
-        preview_hs_text = f"{preview_hs}"
+        preview_hs_text = f"{preview_hs:,}"
         preview_range = f"{int(preview['Year'].min())}–{int(preview['Year'].max())}"
-        source_status = "DGCIS source file detected"
+        source_status = "DGCIS source connected"
     else:
-        preview_year_text = "Awaiting data"
-        preview_value_text = "—"
-        preview_partner_text = "—"
-        preview_hs_text = "5"
-        preview_range = "Monthly records"
-        source_status = "Connect a DGCIS CSV to begin"
+        preview_year_text, preview_value_text = "Awaiting data", "—"
+        preview_partner_text, preview_hs_text = "—", "—"
+        preview_range, source_status = "No coverage yet", "Connect a DGCIS CSV to begin"
 
     st.markdown(
         "<div class='landing-shell'>"
         "<div class='landing-topline'><div class='landing-brand'><div class='landing-brand-mark'>PT</div>"
-        "<div>PetroTrade Intelligence<small>India trade data · Market exploration</small></div></div>"
-        "<div class='landing-top-status'>Commodity trade intelligence workspace</div></div>"
-        "<div class='landing-hero'>"
-        "<div class='landing-main'>"
-        "<div class='landing-kicker'>A clearer view of commodity trade</div>"
-        "<div class='landing-title'>Explore the market. <span>Understand the movement.</span></div>"
-        "<div class='landing-copy'>PetroTrade Intelligence brings monthly trade records across selected petroleum-related, chemical, plastics and rubber HS chapters into one analytical workspace. Move from a broad market snapshot to commodity-level and partner-market analysis, with every view tied to the reporting period and records you select.</div>"
+        "<div>PetroTrade Intelligence<small>INDIA TRADE DATA · MARKET INTELLIGENCE</small></div></div>"
+        "<div class='landing-top-status'>DGCIS DATA · COMMODITY EXPLORATION</div></div>"
+        "<div class='landing-hero'><div class='landing-main'>"
+        "<div class='landing-kicker'>TRADE DATA, MADE ACTIONABLE</div>"
+        "<div class='landing-title'>See the signals.<br><span>Make sense of trade.</span></div>"
+        "<div class='landing-copy'>Explore India's monthly trade records across petroleum-related, chemical, plastics and rubber HS chapters. Move from a national snapshot to commodity performance, partner markets, concentration signals and historical patterns — all in one workspace.</div>"
         f"<div class='landing-chips'><span class='landing-chip'>{safe(source_status)}</span>"
-        f"<span class='landing-chip'>Coverage · {safe(preview_range)}</span>"
-        "<span class='landing-chip'>5 selected HS chapters</span><span class='landing-chip'>Monthly USD values</span></div>"
-        "</div>"
-        "<div class='landing-aside'>"
-        "<div class='landing-aside-title'>Questions you can explore</div>"
-        "<div class='landing-question'><div class='landing-question-title'>Which commodity drives recorded value?</div><div class='landing-question-copy'>Compare size, contribution and year-on-year movement.</div></div>"
-        "<div class='landing-question'><div class='landing-question-title'>Where is market value concentrated?</div><div class='landing-question-copy'>Inspect partner shares, HHI and concentration signals.</div></div>"
-        "<div class='landing-question'><div class='landing-question-title'>Which markets show stronger momentum?</div><div class='landing-question-copy'>Screen value against comparable-period growth.</div></div>"
-        "</div></div></div>",
-        unsafe_allow_html=True,
+        f"<span class='landing-chip'>Data coverage · {safe(preview_range)}</span>"
+        "<span class='landing-chip'>Monthly values · US$ million</span></div>"
+        "</div><div class='landing-aside'><div class='landing-aside-title'>START WITH A QUESTION</div>"
+        "<div class='landing-question'><div class='landing-question-title'>What is driving trade value?</div><div class='landing-question-copy'>Compare commodity size, contribution and movement.</div></div>"
+        "<div class='landing-question'><div class='landing-question-title'>Which markets matter most?</div><div class='landing-question-copy'>Explore partner shares and concentration signals.</div></div>"
+        "<div class='landing-question'><div class='landing-question-title'>When does trade peak?</div><div class='landing-question-copy'>Discover recurring monthly and seasonal patterns.</div></div>"
+        "</div></div>", unsafe_allow_html=True
     )
 
-    st.markdown("<div style='height:.8rem'></div>", unsafe_allow_html=True)
-    stat_cols = st.columns(4, gap="medium")
+    st.markdown("<div style='height:.85rem'></div>", unsafe_allow_html=True)
+    stat_cols = st.columns(4, gap="small")
     stat_items = [
-        ("LATEST PERIOD", preview_year_text, "Latest year and available monthly coverage"),
-        ("RECORDED VALUE", preview_value_text, "Source value; trade direction must be verified"),
-        ("NAMED MARKETS", preview_partner_text, "Positive-value named partner labels"),
-        ("HS CHAPTERS", preview_hs_text, "Commodity chapters present in the source extract"),
+        ("LATEST REPORTING PERIOD", preview_year_text, "Latest year and available monthly coverage"),
+        ("RECORDED TRADE VALUE", preview_value_text, "Latest year · source-reported value"),
+        ("NAMED PARTNER MARKETS", preview_partner_text, "Positive-value named partner labels"),
+        ("HS CHAPTERS IN FILE", preview_hs_text, "Distinct HS codes in the extract"),
     ]
     for col, (label, value, foot) in zip(stat_cols, stat_items):
         with col:
             st.markdown(
                 f"<div class='landing-stat'><div class='landing-stat-label'>{safe(label)}</div>"
                 f"<div class='landing-stat-value'>{safe(value)}</div>"
-                f"<div class='landing-stat-foot'>{safe(foot)}</div></div>",
-                unsafe_allow_html=True,
+                f"<div class='landing-stat-foot'>{safe(foot)}</div></div>", unsafe_allow_html=True
             )
 
-    st.markdown("<div class='landing-section-title'>One workspace, six connected analytical views</div>", unsafe_allow_html=True)
-    st.markdown("<div class='landing-section-copy'>Each page answers a different question, while sharing the same reporting period, commodity scope and source records.</div>", unsafe_allow_html=True)
+    st.markdown("<div class='landing-section-title'>Explore the intelligence workspace</div>", unsafe_allow_html=True)
+    st.markdown("<div class='landing-section-copy'>Jump directly into the analysis you need. Your data scope and filters are available inside the workspace.</div>", unsafe_allow_html=True)
     feature_items = [
-        ("◈", "Market overview", "Start with headline value, year-on-year movement, commodity mix and the selected-period trend."),
-        ("▥", "Commodity breakdown", "Compare HS chapters, category contribution and monthly movement across groups."),
-        ("⌕", "Commodity deep dive", "Inspect one commodity's history, leading partners, monthly profile and year-on-year change."),
-        ("⌖", "Opportunity matrix", "Screen commodity groups or partner markets by recorded value and comparable growth."),
-        ("⚑", "Concentration & risk", "Review top-market shares, HHI and changes in partner-value concentration."),
-        ("◎", "Partner & trade flows", "Explore country rankings and compare import/export flows when direction is verified."),
+        ("01", "Market overview", "A high-level view of recorded value, trends and key signals.", "Overview"),
+        ("02", "Commodity breakdown", "Compare HS chapters, contributions and monthly patterns.", "Commodity breakdown"),
+        ("03", "Commodity deep dive", "Follow one commodity through its history and partner mix.", "Commodity deep dive"),
+        ("04", "Opportunity matrix", "Screen commodity groups and markets by size and growth.", "Market opportunity matrix"),
+        ("05", "Concentration & risk", "Review market shares, HHI and concentration signals.", "Concentration & risk"),
+        ("06", "Partner markets", "Explore country rankings and partner-level movement.", "Partner markets"),
     ]
     for row_start in range(0, len(feature_items), 3):
-        feature_cols = st.columns(3, gap="medium")
-        for col, (icon, title, copy) in zip(feature_cols, feature_items[row_start:row_start + 3]):
+        cols = st.columns(3, gap="medium")
+        for col, (num, title, copy, target) in zip(cols, feature_items[row_start:row_start + 3]):
             with col:
                 st.markdown(
-                    f"<div class='landing-feature'><div class='landing-feature-icon'>{safe(icon)}</div>"
+                    f"<div class='landing-feature'><div class='landing-feature-icon'>{num}</div>"
                     f"<div class='landing-feature-title'>{safe(title)}</div>"
-                    f"<div class='landing-feature-copy'>{safe(copy)}</div></div>",
-                    unsafe_allow_html=True,
+                    f"<div class='landing-feature-copy'>{safe(copy)}</div></div>", unsafe_allow_html=True
                 )
+                if st.button(f"Open {title}  ↗", key=f"landing_direct_{num}", use_container_width=True):
+                    st.session_state["petrotrade_workspace_entered"] = True
+                    st.session_state["petrotrade_active_page"] = target
+                    st.rerun()
 
-    st.markdown("<div style='height:.8rem'></div>", unsafe_allow_html=True)
-    st.markdown("<div class='landing-section-title'>How the analysis works</div>", unsafe_allow_html=True)
-    st.markdown("<div class='landing-section-copy'>A simple path from the source extract to an interpretable market view.</div>", unsafe_allow_html=True)
-    workflow_cols = st.columns(3, gap="medium")
-    workflow_items = [
-        ("01", "Set the scope", "Choose a year, months, commodity chapters and partner market."),
-        ("02", "Read the evidence", "Compare value, growth, market mix and concentration across the selected data."),
-        ("03", "Export the analysis", "Inspect source rows and download filtered tables for further work."),
-    ]
-    for col, (num, title, copy) in zip(workflow_cols, workflow_items):
-        with col:
-            st.markdown(
-                f"<div class='landing-workflow'><div class='landing-workflow-num'>{num}</div>"
-                f"<div class='landing-workflow-title'>{safe(title)}</div><div class='landing-workflow-copy'>{safe(copy)}</div></div>",
-                unsafe_allow_html=True,
-            )
-
-    st.markdown("<div style='height:1rem'></div>", unsafe_allow_html=True)
-    action_cols = st.columns([1.15, 1.35, 1.25, 2.5], gap="medium")
+    st.markdown("<div style='height:.65rem'></div>", unsafe_allow_html=True)
+    action_cols = st.columns([1.25, 1.1, 1.1], gap="medium")
     with action_cols[0]:
-        enter_clicked = st.button("Open workspace  →", type="primary", use_container_width=True, key="landing_enter_dashboard")
+        enter_clicked = st.button("Enter analytics workspace  →", type="primary", use_container_width=True, key="landing_enter_dashboard")
     with action_cols[1]:
-        opportunity_clicked = st.button("Explore opportunities", use_container_width=True, key="landing_open_opportunity")
+        method_clicked = st.button("Read data methodology", use_container_width=True, key="landing_open_methodology")
     with action_cols[2]:
-        method_clicked = st.button("Data methodology", use_container_width=True, key="landing_open_methodology")
-    with action_cols[3]:
-        st.caption("Trade values remain labelled as recorded values until the source query direction is verified. Partial-year comparisons use matching months.")
+        flow_clicked = st.button("Compare trade flows", use_container_width=True, key="landing_open_flows")
 
     with st.expander("About the data and how to use PetroTrade", expanded=False):
         st.markdown(
-            "**Source and scope:** the current extract contains monthly values for selected HS chapters 27, 28, 29, 39 and 40. The categories are broad HS chapters and are not a complete list of products exclusively used in petrochemicals.\n\n"
-            "**Use the workspace:** choose the reporting year and months, narrow the commodity scope, and then move between Overview, Commodity breakdown, Commodity deep dive, Opportunity matrix, Concentration & risk, Partner markets, Trade flows, and Data & methodology.\n\n"
-            "**Comparison rule:** year-on-year figures use the same months in the previous year. An incomplete year is shown as year-to-date, not as a full annual total.\n\n"
-            "**Trade direction:** the source CSV does not encode import/export direction. Load direction-verified files before interpreting values as imports or exports or calculating trade balance."
+            """**Source and scope:** the current extract contains monthly values for selected HS chapters 27, 28, 29, 39 and 40. These are broad HS chapters, not a complete list of products exclusively used in petrochemicals.
+
+**Explore the workspace:** select a reporting year, months, commodity chapters and partner market, then move between the analytical pages.
+
+**Comparison rule:** year-on-year figures use matching months in the previous year. Incomplete years are treated as year-to-date.
+
+**Trade direction:** a source file without verified direction is shown as recorded value. Do not interpret it as imports or exports or calculate trade balance until the direction is confirmed."""
         )
 
-    if enter_clicked or method_clicked or opportunity_clicked:
+    if enter_clicked or method_clicked or flow_clicked:
         st.session_state["petrotrade_workspace_entered"] = True
-        if method_clicked:
-            landing_target = "Data & methodology"
-        elif opportunity_clicked:
-            landing_target = "Market opportunity matrix"
-        else:
-            landing_target = "Overview"
-        st.session_state["petrotrade_active_page"] = landing_target
+        st.session_state["petrotrade_active_page"] = (
+            "Data & methodology" if method_clicked else "Imports vs exports" if flow_clicked else "Overview"
+        )
         st.rerun()
 
     st.markdown(
         "<div class='landing-bottom'><span>PetroTrade Intelligence · Academic project prototype</span>"
-        "<span>Source: DGCIS monthly trade extract · Values in US$ million unless stated otherwise</span></div>",
+        "<span>Source: DGCIS monthly trade extract · Direction shown only when verified</span></div>",
         unsafe_allow_html=True,
     )
     if preview_error:
