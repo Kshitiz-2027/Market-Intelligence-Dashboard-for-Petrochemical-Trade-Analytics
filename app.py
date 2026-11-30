@@ -65,11 +65,12 @@ EXCLUDED_MARKETS = {
     "TOTAL", "ALL COUNTRIES", "WORLD TOTAL", "UNSPECIFIED", "NOT SPECIFIED", "OTHERS", "OTHER", ""
 }
 FLOW_NAMES = ["Imports", "Exports", "Direction not verified"]
-PALETTE = ["#55D7C4", "#9A8CFF", "#F2B66D", "#6FA7F8", "#D985A5", "#91A8C4"]
-TEAL = "#55D7C4"
-NAVY = "#DCE6F2"
-SLATE = "#91A1B7"
-GREEN = "#36C995"
+# Graphite & Electric Blue visual system
+PALETTE = ["#5B8DEF", "#F2B84B", "#8FB5FF", "#62C6B8", "#B69CFF", "#D98BA8"]
+TEAL = "#5B8DEF"  # Retained variable name for existing interactive chart highlighting.
+NAVY = "#E8EEF8"
+SLATE = "#9AAAC0"
+GREEN = "#35C98A"
 RED = "#FF7182"
 
 st.markdown("""
@@ -659,6 +660,164 @@ div[data-testid="stPlotlyChart"]:active {
 .landing-actions [data-testid="stButton"] > button { min-height:3rem !important; border-radius:9px !important; }
 @media(max-width:900px) { .landing-hero { grid-template-columns:1fr !important; } .landing-title { font-size:2.35rem !important; } .landing-top-status { display:none !important; } }
 
+
+/* COMMIT 22: GRAPHITE & ELECTRIC BLUE GLOBAL COLOUR SYSTEM */
+:root {
+  color-scheme: dark;
+  --pt-bg: #0B1220;
+  --pt-surface: #111C2E;
+  --pt-surface-raised: #17253A;
+  --pt-border: #263750;
+  --pt-text: #EAF0F8;
+  --pt-muted: #9AAAC0;
+  --pt-accent: #5B8DEF;
+  --pt-accent-soft: #20395F;
+  --pt-gold: #F2B84B;
+}
+html, body, [class*="css"], [data-testid="stAppViewContainer"] {
+  color-scheme: dark !important;
+  background: var(--pt-bg) !important;
+  color: var(--pt-text) !important;
+}
+[data-testid="stAppViewContainer"], [data-testid="stMain"], [data-testid="stMainBlockContainer"] {
+  background: var(--pt-bg) !important;
+  color: var(--pt-text) !important;
+}
+.block-container { background: transparent !important; }
+[data-testid="stHeader"] { background: rgba(11,18,32,.94) !important; }
+[data-testid="stSidebar"] { background: #0E192A !important; border-right: 1px solid var(--pt-border) !important; }
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
+[data-testid="stCaptionContainer"], .stCaption { color: var(--pt-muted) !important; }
+[data-testid="stMarkdownContainer"] p,
+[data-testid="stMarkdownContainer"] li,
+[data-testid="stText"] { color: #C9D5E5; }
+h1,h2,h3,h4,h5,h6,.section-title,.landing-section-title { color: var(--pt-text) !important; }
+.eyebrow,.section-kicker,.navbar-kicker,.landing-kicker,.landing-aside-title { color: var(--pt-accent) !important; }
+.section-note,.landing-section-copy,.landing-bottom,.landing-workflow-copy { color: var(--pt-muted) !important; }
+
+/* Welcome page and its supporting panels */
+.landing-shell { color: var(--pt-text) !important; }
+.landing-brand { color: var(--pt-text) !important; }
+.landing-brand-mark,.workspace-monogram { background: #1B3151 !important; color: var(--pt-accent) !important; border: 1px solid #34527B !important; }
+.landing-brand small,.landing-top-status { color: #91A4BF !important; }
+.landing-hero {
+  background: radial-gradient(circle at 90% 8%, rgba(91,141,239,.17), transparent 30%),
+              linear-gradient(130deg, #111E32 0%, #17263D 58%, #1B2D49 100%) !important;
+  border: 1px solid #2A3F5D !important;
+  border-left: 4px solid var(--pt-accent) !important;
+  color: var(--pt-text) !important;
+  box-shadow: 0 22px 55px rgba(0,0,0,.24) !important;
+}
+.landing-hero:before { border-color: rgba(91,141,239,.22) !important; box-shadow: 0 0 0 42px rgba(91,141,239,.045), 0 0 0 90px rgba(91,141,239,.025) !important; }
+.landing-kicker,.landing-title span { color: var(--pt-accent) !important; }
+.landing-title,.landing-section-title { color: #F1F5FB !important; }
+.landing-copy { color: #B9C7DA !important; }
+.landing-chip { color: #D6E1F0 !important; background: rgba(255,255,255,.045) !important; border-color: #354A68 !important; }
+.landing-aside { background: rgba(9,17,30,.56) !important; border-color: #344967 !important; }
+.landing-aside-title { color: var(--pt-gold) !important; }
+.landing-question-title,.landing-route-title { color: #F0F4FA !important; }
+.landing-question-copy,.landing-route-copy { color: #AAB9CD !important; }
+.landing-route-num { color: var(--pt-accent) !important; background: rgba(91,141,239,.15) !important; }
+.landing-stat,.landing-feature,.landing-workflow {
+  background: var(--pt-surface) !important;
+  border: 1px solid var(--pt-border) !important;
+  box-shadow: 0 8px 22px rgba(0,0,0,.12) !important;
+}
+.landing-stat-label,.landing-stat-foot,.landing-feature-copy { color: var(--pt-muted) !important; }
+.landing-stat-value,.landing-feature-title,.landing-workflow-title { color: var(--pt-text) !important; }
+.landing-feature-icon { color: var(--pt-accent) !important; background: #1B3151 !important; border: 1px solid #304D75 !important; }
+.landing-feature:hover { border-color: var(--pt-accent) !important; box-shadow: 0 14px 28px rgba(0,0,0,.24) !important; }
+.landing-workflow-num { color: var(--pt-gold) !important; }
+.landing-bottom { border-color: var(--pt-border) !important; }
+.landing-footnote,.callout { background: #282316 !important; border-color: #66532C !important; color: #F3D99D !important; }
+
+/* Workspace masthead, hero and navigation */
+.workspace-masthead { border-color: var(--pt-border) !important; }
+.workspace-brandname,.workspace-current-title { color: var(--pt-text) !important; }
+.workspace-brandname span,.workspace-current-label { color: var(--pt-accent) !important; }
+.workspace-overline,.workspace-current-copy,.navbar-hint { color: var(--pt-muted) !important; }
+.hero { background: linear-gradient(120deg,#111E32 0%,#172B47 68%,#1C3456 100%) !important; border-left-color: var(--pt-accent) !important; }
+.hero .hero-eyebrow,.hero-chip { color: #DCE8FA !important; }
+.hero .hero-eyebrow { color: var(--pt-gold) !important; }
+.hero .hero-sub { color: #B9C8DC !important; }
+.navbar-divider { background: var(--pt-border) !important; }
+
+/* Buttons, links and form controls */
+div[data-testid="stButton"] > button,
+[data-testid="stDownloadButton"] button,
+[data-testid="stFormSubmitButton"] button {
+  color: #DCE7F6 !important;
+  background: #17263D !important;
+  border: 1px solid #304866 !important;
+  border-radius: 9px !important;
+}
+div[data-testid="stButton"] > button:hover,
+[data-testid="stDownloadButton"] button:hover,
+[data-testid="stFormSubmitButton"] button:hover {
+  color: #FFFFFF !important; background: #20395F !important;
+  border-color: var(--pt-accent) !important;
+  box-shadow: 0 7px 18px rgba(0,0,0,.22) !important;
+}
+div[data-testid="stButton"] > button[kind="primary"],
+button[kind="primary"], [data-testid="stDownloadButton"] button[kind="primary"] {
+  background: var(--pt-accent) !important; color: #07111F !important;
+  border-color: var(--pt-accent) !important; font-weight: 800 !important;
+}
+div[data-testid="stButton"] > button[kind="primary"]:hover,
+button[kind="primary"]:hover { background: #78A5F5 !important; border-color: #78A5F5 !important; }
+a { color: #8FB5FF !important; }
+a:hover { color: #B7D0FF !important; }
+[data-baseweb="select"] > div,
+[data-testid="stTextInput"] input,
+[data-testid="stNumberInput"] input,
+[data-testid="stTextArea"] textarea,
+[data-testid="stDateInput"] input {
+  background: #111E32 !important; color: var(--pt-text) !important;
+  border-color: #30445F !important; border-radius: 8px !important;
+}
+[data-baseweb="tag"] { background: #315B9A !important; }
+[data-baseweb="tag"] span { color: #FFFFFF !important; }
+[data-baseweb="popover"], [data-baseweb="menu"], [role="listbox"] { background: #142238 !important; border-color: #344966 !important; }
+[data-baseweb="option"] { background: #142238 !important; color: #DCE7F4 !important; }
+[data-baseweb="option"]:hover,[aria-selected="true"] { background: #20395F !important; }
+[data-testid="stForm"], [data-testid="stExpander"] { background: var(--pt-surface) !important; border-color: var(--pt-border) !important; }
+[data-testid="stExpander"] details,[data-testid="stExpander"] summary { color: var(--pt-text) !important; }
+
+/* KPI cards, insights, tables and chart containers */
+.kpi-card,.insight-grid-card,.landing-stat,.landing-feature {
+  background: var(--pt-surface) !important; border-color: var(--pt-border) !important;
+}
+.kpi-card { border-top: 3px solid var(--pt-accent) !important; }
+.kpi-label,.kpi-foot,.insight-label { color: var(--pt-muted) !important; }
+.kpi-value,.insight-text { color: var(--pt-text) !important; }
+.insight-mark { background: #1D3454 !important; color: var(--pt-accent) !important; }
+.empty-state { background: var(--pt-surface) !important; border-color: var(--pt-border) !important; border-left-color: var(--pt-accent) !important; }
+.empty-state-mark { background: #1D3454 !important; color: var(--pt-accent) !important; }
+.empty-state-title { color: var(--pt-text) !important; }
+.empty-state-message { color: var(--pt-muted) !important; }
+div[data-testid="stPlotlyChart"] { background: var(--pt-surface) !important; border: 1px solid var(--pt-border) !important; border-radius: 13px !important; }
+div[data-testid="stPlotlyChart"]:hover { border-color: rgba(91,141,239,.55) !important; }
+[data-testid="stDataFrame"], [data-testid="stTable"] { background: var(--pt-surface) !important; border-color: var(--pt-border) !important; }
+[data-testid="stMarkdownContainer"] th { background: #1A2B44 !important; color: #EEF3FA !important; }
+[data-testid="stMarkdownContainer"] td { background: #111C2E !important; color: #C9D5E5 !important; }
+code,pre { background: #080F1B !important; color: #BBD2FF !important; border-color: var(--pt-border) !important; }
+hr { border-color: var(--pt-border) !important; }
+.stProgress > div > div > div > div { background: var(--pt-accent) !important; }
+[data-testid="stMetricLabel"] { color: var(--pt-muted) !important; }
+[data-testid="stMetricValue"] { color: var(--pt-text) !important; }
+
+/* Electric-blue interaction states */
+button:focus-visible,[data-baseweb="select"] > div:focus-within,
+[data-testid="stTextInput"] input:focus-visible {
+  outline: 2px solid var(--pt-accent) !important; outline-offset: 2px !important;
+}
+div[data-testid="stPlotlyChart"] .modebar-btn:hover { background: rgba(91,141,239,.18) !important; }
+div[data-testid="stPlotlyChart"] .modebar-btn:hover path { fill: #8FB5FF !important; }
+@media (max-width: 900px) {
+  .landing-hero { grid-template-columns: 1fr !important; }
+  .landing-title { font-size: 2.35rem !important; }
+}
+
 </style>
 """, unsafe_allow_html=True)
 
@@ -859,7 +1018,7 @@ def style_fig(fig, height=360, legend=True):
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
         font=dict(family="DM Sans, sans-serif", color="#D4DFED", size=12),
-        hoverlabel=dict(bgcolor="#17263D", font_color="#F1F6FC", bordercolor="#55D7C4"),
+        hoverlabel=dict(bgcolor="#17263D", font_color="#F1F6FC", bordercolor="#5B8DEF"),
         legend=dict(font=dict(color="#B8C7D9", size=11), bgcolor="rgba(0,0,0,0)"),
         showlegend=legend,
         clickmode="event+select",
