@@ -1086,6 +1086,105 @@ def named_rows(frame):
     return frame[~frame["CountryKey"].isin(EXCLUDED_MARKETS)].copy()
 
 
+def detect_monthly_anomalies(
+    monthly_frame,
+    entity_column,
+    value_column="Value_USD_Mn",
+    baseline_months=12,
+    min_history=6,
+):
+    """Detect monthly outliers using only the preceding calendar months.
+
+    Uses a modified Z-score based on rolling median absolute deviation (MAD).
+    If MAD is zero, standard deviation is used as a fallback. Missing months
+    remain missing and are not interpreted as zero-valued observations.
+    """
+    required = {entity_column, "Date", value_column}
+    missing = required.difference(monthly_frame.columns)
+    if missing:
+        raise ValueError("Anomaly input is missing columns: " + ", ".join(sorted(missing)))
+    if monthly_frame.empty:
+        return pd.DataFrame()
+
+    source = monthly_frame[[entity_column, "Date", value_column]].copy()
+    source["Date"] = pd.to_datetime(source["Date"], errors="coerce")
+    source[value_column] = pd.to_numeric(source[value_column], errors="coerce")
+    source = source.dropna(subset=[entity_column, "Date", value_column])
+    if source.empty:
+        return pd.DataFrame()
+
+    source["Date"] = source["Date"].dt.to_period("M").dt.to_timestamp()
+    source = (
+        source.groupby([entity_column, "Date"], as_index=False)[value_column]
+        .sum()
+        .sort_values([entity_column, "Date"])
+    )
+    output = []
+
+    for entity, entity_frame in source.groupby(entity_column, sort=False):
+        entity_frame = entity_frame.set_index("Date").sort_index()
+        full_months = pd.date_range(entity_frame.index.min(), entity_frame.index.max(), freq="MS")
+        values = entity_frame[value_column].reindex(full_months)
+        prior = values.shift(1)
+        rolling = prior.rolling(window=baseline_months, min_periods=min_history)
+        median = rolling.median()
+        mad = rolling.apply(
+            lambda arr: float(np.median(np.abs(arr - np.median(arr)))),
+            raw=True,
+        )
+        mean = rolling.mean()
+        std = rolling.std(ddof=0)
+
+        for date, actual in values.dropna().items():
+            baseline_median = median.loc[date]
+            if pd.isna(baseline_median):
+                continue
+            mad_value = mad.loc[date]
+            std_value = std.loc[date]
+            if pd.notna(mad_value) and mad_value > 0:
+                score = 0.6745 * (actual - baseline_median) / mad_value
+                score_method = "Median absolute deviation"
+            elif pd.notna(std_value) and std_value > 0:
+                score = (actual - mean.loc[date]) / std_value
+                score_method = "Standard deviation fallback"
+            else:
+                # A departure from a perfectly flat baseline is at least a critical signal.
+                score = (3.5 if actual > baseline_median else -3.5) if actual != baseline_median else 0.0
+                score_method = "Constant-baseline fallback"
+
+            abs_score = abs(float(score))
+            if abs_score >= 3.5:
+                severity = "Critical"
+            elif abs_score >= 2.5:
+                severity = "High"
+            elif abs_score >= 2.0:
+                severity = "Moderate"
+            else:
+                continue
+
+            deviation = (actual / baseline_median - 1) * 100 if baseline_median != 0 else np.nan
+            baseline_start = date - pd.DateOffset(months=baseline_months)
+            baseline_count = int(prior.loc[(prior.index < date) & (prior.index >= baseline_start)].count())
+            output.append({
+                "Date": date,
+                entity_column: entity,
+                "Actual value (US$ M)": float(actual),
+                "Historical median (US$ M)": float(baseline_median),
+                "Deviation (%)": float(deviation) if pd.notna(deviation) else np.nan,
+                "Robust Z-score": float(score),
+                "Absolute anomaly score": abs(float(score)),
+                "Direction": "Above baseline" if actual > baseline_median else "Below baseline" if actual < baseline_median else "At baseline",
+                "Severity": severity,
+                "Baseline observations": baseline_count,
+                "Scoring method": score_method,
+            })
+
+    result = pd.DataFrame(output)
+    if not result.empty:
+        result = result.sort_values(["Date", "Robust Z-score"], ascending=[False, False]).reset_index(drop=True)
+    return result
+
+
 # COMMIT 19: TRADE VALUE CONTRIBUTION ANALYSIS
 def build_contribution_summary(current_frame, prior_frame, group_column):
     """Compare current and prior values by a contributor dimension.
@@ -1694,6 +1793,7 @@ PAGE_DESCRIPTIONS = {
     "Concentration & risk": "Measure partner-value concentration and review screening signals.",
     "Imports vs exports": "Compare direction-verified import and export observations.",
     "Partner markets": "Explore named partner rankings and country-level trade patterns.",
+    "Anomaly Monitor": "Detect unusual monthly movements against each entity's trailing history.",
     "Data & methodology": "Inspect the source records, calculations, definitions and limitations.",
 }
 workspace_description = PAGE_DESCRIPTIONS.get(workspace_page_for_header, "Explore the selected trade records and analytical views.")
@@ -1720,6 +1820,7 @@ NAV_ITEMS = [
     ("Concentration & risk", "⚑ Risk", "Review partner concentration and HHI signals"),
     ("Imports vs exports", "⇄ Trade flows", "Compare verified imports and exports"),
     ("Partner markets", "◎ Markets", "Explore partner-country rankings and trends"),
+    ("Anomaly Monitor", "⌁ Anomalies", "Detect unusual monthly movements against historical baselines"),
     ("Data & methodology", "≡ Methods", "Inspect records, calculations and limitations"),
 ]
 
@@ -1734,7 +1835,7 @@ st.markdown(
     "<span class='navbar-hint'>Select a section to explore the data</span></div>",
     unsafe_allow_html=True,
 )
-nav_weights = [0.72, 0.82, 1.02, 0.90, 1.05, 0.80, 1.00, 0.78, 0.82]
+nav_weights = [0.68, 0.78, 0.98, 0.86, 1.00, 0.76, 0.96, 0.74, 0.90, 0.80]
 nav_columns = st.columns(nav_weights, gap="small")
 for nav_col, (target_page, nav_label, nav_help) in zip(nav_columns, NAV_ITEMS):
     with nav_col:
@@ -2921,6 +3022,183 @@ if page == "Overview":
                               hovertemplate="%{x}<br>US$%{y:,.2f}B<extra></extra>")
             fig.update_layout(showlegend=False, yaxis_title="Value (US$ billion)", xaxis_title="", margin=dict(l=10, r=15, t=25, b=15))
             render_chart(fig, "overview_scenario_lab", 300, legend=False)
+
+# =============================================================================
+# COMMIT 23: TRADE ANOMALY & OUTLIER MONITOR
+# =============================================================================
+elif page == "Anomaly Monitor":
+    section(
+        "TRADE SIGNALS / ANOMALY MONITOR",
+        "Where has recorded trade moved unusually?",
+        "Screen monthly commodity or partner-market values against their own trailing history. Alerts are statistical signals for investigation, not proof of errors or forecasts.",
+    )
+    st.markdown(
+        "<div class='info-panel'><b>Detection method:</b> each entity-month is compared with up to the previous 12 calendar months. "
+        "At least 6 prior observations are required. A robust Z-score based on median absolute deviation is preferred, "
+        "with a standard-deviation fallback when the historical MAD is zero. The target month is excluded from its baseline.</div>",
+        unsafe_allow_html=True,
+    )
+
+    anomaly_controls = st.columns([1.05, 1.15, 1.0, 1.15], gap="medium")
+    with anomaly_controls[0]:
+        anomaly_dimension = st.selectbox(
+            "Entity dimension", ["Commodity", "Partner market"],
+            key="anomaly_dimension_commit23",
+            help="Detect unusual movements separately for each commodity chapter or named partner market.",
+        )
+    with anomaly_controls[1]:
+        anomaly_flow = st.selectbox(
+            "Trade flow", ["All loaded flows"] + available_flows,
+            key="anomaly_flow_commit23",
+            help="Combined flows sum the loaded recorded values; they are not a net import/export balance.",
+        )
+    with anomaly_controls[2]:
+        anomaly_lookback = st.selectbox(
+            "Recent period", [6, 12, 18, 24, 36], index=1,
+            format_func=lambda value: f"Last {value} months",
+            key="anomaly_lookback_commit23",
+        )
+    with anomaly_controls[3]:
+        anomaly_severity_filter = st.selectbox(
+            "Show severity", ["All severities", "High & Critical", "Critical only"],
+            key="anomaly_severity_commit23",
+        )
+
+    anomaly_scope = data[
+        data["Commodity"].isin(selected_commodities)
+        & data["Commodity Category"].isin(selected_categories)
+    ].copy()
+    if selected_market != "All partner markets":
+        anomaly_scope = anomaly_scope[anomaly_scope["DisplayCountry"] == selected_market].copy()
+    if anomaly_flow != "All loaded flows":
+        anomaly_scope = anomaly_scope[anomaly_scope["Trade Flow"] == anomaly_flow].copy()
+
+    if anomaly_dimension == "Partner market":
+        anomaly_scope = named_rows(anomaly_scope)
+        anomaly_entity_column = "DisplayCountry"
+        anomaly_entity_label = "Partner market"
+    else:
+        anomaly_entity_column = "Commodity"
+        anomaly_entity_label = "Commodity"
+
+    if anomaly_scope.empty:
+        st.info("No records are available for the selected anomaly-monitor scope. Adjust the global filters or trade-flow selection.")
+    else:
+        anomaly_monthly = (
+            anomaly_scope.groupby([anomaly_entity_column, "Date"], as_index=False)["Value_USD_Mn"]
+            .sum()
+            .sort_values(["Date", anomaly_entity_column])
+        )
+        anomaly_results_all = detect_monthly_anomalies(
+            anomaly_monthly, entity_column=anomaly_entity_column,
+            baseline_months=12, min_history=6,
+        )
+        latest_anomaly_date = pd.to_datetime(anomaly_monthly["Date"]).max()
+        anomaly_start_date = latest_anomaly_date.to_period("M").to_timestamp() - pd.DateOffset(months=anomaly_lookback - 1)
+        recent_anomalies = (
+            anomaly_results_all[anomaly_results_all["Date"] >= anomaly_start_date].copy()
+            if not anomaly_results_all.empty else anomaly_results_all.copy()
+        )
+        if anomaly_severity_filter == "High & Critical" and not recent_anomalies.empty:
+            recent_anomalies = recent_anomalies[recent_anomalies["Severity"].isin(["High", "Critical"])].copy()
+        elif anomaly_severity_filter == "Critical only" and not recent_anomalies.empty:
+            recent_anomalies = recent_anomalies[recent_anomalies["Severity"] == "Critical"].copy()
+
+        all_recent_count = int((anomaly_results_all["Date"] >= anomaly_start_date).sum()) if not anomaly_results_all.empty else 0
+        critical_count = int((recent_anomalies["Severity"] == "Critical").sum()) if not recent_anomalies.empty else 0
+        high_count = int((recent_anomalies["Severity"] == "High").sum()) if not recent_anomalies.empty else 0
+        moderate_count = int((recent_anomalies["Severity"] == "Moderate").sum()) if not recent_anomalies.empty else 0
+        entity_count = int(anomaly_monthly[anomaly_entity_column].nunique())
+
+        metric_cols = st.columns(4, gap="medium")
+        with metric_cols[0]:
+            kpi_card("ANOMALIES IN PERIOD", f"{all_recent_count:,}", f"Before severity filter · last {anomaly_lookback} months", "#5B8DEF")
+        with metric_cols[1]:
+            kpi_card("CRITICAL", f"{critical_count:,}", "Visible after severity filter", "#FF7182")
+        with metric_cols[2]:
+            kpi_card("HIGH", f"{high_count:,}", "Visible after severity filter", "#F2B84B")
+        with metric_cols[3]:
+            kpi_card("ENTITIES SCANNED", f"{entity_count:,}", f"{anomaly_entity_label.lower()} series", "#8FB5FF")
+
+        if anomaly_results_all.empty:
+            st.info("There are not enough historical monthly observations to calculate anomaly scores. Each entity needs at least 6 prior monthly observations before a month can be assessed.")
+        elif recent_anomalies.empty:
+            st.success("No observations meet the selected severity threshold in this recent period. This does not establish that all trade movements are normal; it means no values crossed the configured statistical thresholds.")
+        else:
+            severity_order = ["Moderate", "High", "Critical"]
+            severity_colors = {"Moderate": "#5B8DEF", "High": "#F2B84B", "Critical": "#FF7182"}
+            recent_anomalies["Severity"] = pd.Categorical(recent_anomalies["Severity"], categories=severity_order, ordered=True)
+            recent_anomalies["Month"] = recent_anomalies["Date"].dt.strftime("%b %Y")
+            timeline = px.scatter(
+                recent_anomalies.sort_values("Date"),
+                x="Date", y=anomaly_entity_column, color="Severity",
+                size="Absolute anomaly score", size_max=20,
+                color_discrete_map=severity_colors,
+                category_orders={"Severity": severity_order},
+                hover_data={
+                    "Month": True,
+                    "Actual value (US$ M)": ":.2f",
+                    "Historical median (US$ M)": ":.2f",
+                    "Deviation (%)": ":.1f",
+                    "Robust Z-score": ":.2f",
+                    "Absolute anomaly score": False,
+                    "Direction": True,
+                    "Date": False,
+                },
+                labels={anomaly_entity_column: anomaly_entity_label, "Date": "Reporting month", "Robust Z-score": "Absolute anomaly score"},
+            )
+            timeline.update_layout(
+                title="Anomaly timeline · each marker is an unusual entity-month",
+                xaxis_title="Reporting month", yaxis_title=anomaly_entity_label,
+                legend_title="Severity", margin=dict(l=18, r=25, t=55, b=35),
+            )
+            render_chart(timeline, "commit23_anomaly_timeline", max(380, min(650, 34 * min(entity_count, 14) + 150)))
+
+            display_columns = [
+                "Date", anomaly_entity_column, "Actual value (US$ M)",
+                "Historical median (US$ M)", "Deviation (%)", "Robust Z-score",
+                "Direction", "Severity", "Baseline observations", "Scoring method",
+            ]
+            anomaly_table = recent_anomalies[display_columns].copy().sort_values(
+                ["Date", "Robust Z-score"], ascending=[False, False]
+            )
+            anomaly_table["Date"] = anomaly_table["Date"].dt.strftime("%b %Y")
+            st.markdown("#### Detected observations")
+            st.dataframe(
+                anomaly_table, use_container_width=True, hide_index=True,
+                height=compact_height(len(anomaly_table), max_height=560),
+                column_config={
+                    "Actual value (US$ M)": st.column_config.NumberColumn(format="$%.2fM"),
+                    "Historical median (US$ M)": st.column_config.NumberColumn(format="$%.2fM"),
+                    "Deviation (%)": st.column_config.NumberColumn(format="%.1f%%"),
+                    "Robust Z-score": st.column_config.NumberColumn(format="%.2f"),
+                    "Baseline observations": st.column_config.NumberColumn(format="%d"),
+                },
+            )
+            csv_bytes = anomaly_table.to_csv(index=False).encode("utf-8-sig")
+            st.download_button(
+                "Download anomaly observations · CSV", data=csv_bytes,
+                file_name=f"petrotrade_anomalies_{anomaly_dimension.lower().replace(' ', '_')}_{anomaly_lookback}m.csv",
+                mime="text/csv", key="download_commit23_anomalies",
+            )
+
+        with st.expander("How to interpret anomaly scores", expanded=False):
+            st.markdown(
+                "- **Moderate:** absolute score from 2.0 to below 2.5.\n"
+                "- **High:** absolute score from 2.5 to below 3.5.\n"
+                "- **Critical:** absolute score of 3.5 or higher.\n"
+                "- A positive score means the recorded value is above its historical median; a negative score means it is below.\n"
+                "- Percentage deviation is unavailable when the historical median is zero.\n"
+                "- Missing months are not converted to zero, and each month is assessed only against earlier observations.\n"
+                "- These are screening signals. Check source coverage, reporting revisions, commodity composition and market context before drawing conclusions."
+            )
+        if anomaly_flow == "All loaded flows" and len(available_flows) > 1:
+            st.caption("All loaded flows combines the recorded values from each loaded source. It is not a net import/export balance.")
+        st.caption(
+            f"Scope: {anomaly_entity_label} · {len(selected_commodities)} selected HS chapters · {selected_market}. "
+            "Baseline: previous 12 calendar months, minimum 6 observed months. The recent-period selector filters displayed alerts; the historical baseline always uses prior observations only."
+        )
+
 
 # =============================================================================
 # PAGE 2: COMMODITY BREAKDOWN
