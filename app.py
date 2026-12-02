@@ -1785,6 +1785,74 @@ if not st.session_state["petrotrade_workspace_entered"]:
 
 # =============================================================================
 workspace_page_for_header = st.session_state.get("petrotrade_active_page", "Overview")
+FEATURE_GUIDES = {
+    "Overview": [
+        ("Headline KPIs", "Summarises the selected-period recorded trade value, year-on-year movement, leading commodity share and number of named partner markets."),
+        ("Monthly trend", "Plots monthly recorded values for the selected year against the same months in the previous year, helping you spot changes over time."),
+        ("Executive readout", "Highlights the largest commodity, leading named partner and strongest month in the applied selection. These are descriptive signals, not forecasts."),
+        ("Historical context", "Places the selected period alongside earlier years so you can see how the current level compares with the available history."),
+        ("Quarterly performance", "Groups monthly values into calendar quarters and compares the selected year with the previous year. Partial quarters are identified rather than treated as complete."),
+        ("Trade value contribution", "Breaks the year-on-year change into commodity or partner-market contributions. Positive and negative contributors explain which groups account for the net movement."),
+        ("Trade seasonality", "Compares monthly trade-value patterns across historical years. The selected year is excluded from its own historical benchmark."),
+        ("Scenario lab", "Lets you explore simple what-if changes to selected trade values. Scenario outputs are illustrative and do not predict actual future trade."),
+    ],
+    "Commodity breakdown": [
+        ("Commodity ranking", "Ranks the selected HS chapters by recorded value for the applied period."),
+        ("Commodity mix", "Shows how much each selected commodity contributes to the total, making the composition of trade easier to compare."),
+        ("Commodity comparison", "Places selected commodity groups side by side using their recorded values and comparable-period changes."),
+        ("Monthly commodity trend", "Shows how each commodity's recorded value changes month by month within the selected period."),
+    ],
+    "Commodity deep dive": [
+        ("Commodity profile", "Focuses the analysis on one HS chapter and summarises its recorded value, historical movement and share."),
+        ("Partner-market profile", "Identifies the named partner markets associated with the selected commodity and compares their contributions."),
+        ("Commodity trend", "Tracks the selected commodity over time so changes in value and reporting periods are easier to inspect."),
+    ],
+    "Market opportunity matrix": [
+        ("Opportunity matrix", "Plots partner markets using selected-period value and comparable-period growth. It helps screen markets by scale and momentum; it is not an investment recommendation."),
+        ("Market ranking", "Ranks named partner markets using the selected filters and comparison period."),
+        ("Market detail", "Lets you inspect the underlying value and growth measures behind a selected point in the matrix."),
+    ],
+    "Concentration & risk": [
+        ("Partner concentration", "Measures how much recorded value is held by the largest partner markets, including top-market shares."),
+        ("Herfindahl–Hirschman Index (HHI)", "Summarises how concentrated the partner distribution is by adding the squared market shares. Higher values indicate greater concentration."),
+        ("Concentration screening", "Flags concentration levels against the threshold selected in the page controls. These are screening indicators, not a complete risk assessment."),
+    ],
+    "Imports vs exports": [
+        ("Import and export comparison", "Compares direction-labelled import and export values for the same selected period and commodity scope."),
+        ("Trade balance", "Calculates exports minus imports. A positive result means exports exceed imports; a negative result means imports exceed exports."),
+        ("Commodity flow comparison", "Shows how imports and exports differ across commodity groups. These calculations are available only when both directions are verified in the loaded data."),
+    ],
+    "Partner markets": [
+        ("Partner-market ranking", "Ranks named partner countries by recorded value for the selected period."),
+        ("Partner profile", "Shows a selected market's monthly movement and commodity composition."),
+        ("Two-market comparison", "Compares two selected partners on recorded value, comparable-period growth, market share, monthly trend and commodity mix."),
+    ],
+    "Anomaly Monitor": [
+        ("Anomaly detection", "Checks each commodity or partner-market month against its own previous monthly history. At least six earlier observations are required."),
+        ("Severity levels", "Classifies unusual values as Moderate, High or Critical using the absolute statistical anomaly score."),
+        ("Anomaly timeline", "Plots detected observations by month and entity so unusual periods can be spotted quickly."),
+        ("Anomaly records and CSV", "Lists the actual value, historical median, percentage deviation, score and severity, and lets you download the visible results."),
+    ],
+    "Data & methodology": [
+        ("Filtered records", "Displays the underlying rows that match the applied filters. Use search and sorting to inspect individual records."),
+        ("Data-flow status", "Explains whether the loaded records have verified import/export direction and which comparisons are supported."),
+        ("Exports", "Downloads filtered records and analytical summaries for further review outside the dashboard."),
+        ("Calculation notes", "Documents the transformation, units, comparison rules and limitations used by the dashboard."),
+    ],
+}
+
+def render_feature_guide(active_page):
+    """Render a short, page-specific explanation of the visible workspace features."""
+    guide_items = FEATURE_GUIDES.get(active_page, [])
+    if not guide_items:
+        return
+    with st.expander("How this page works · Feature guide", expanded=False):
+        st.caption("A quick explanation of the tools and calculations on this page.")
+        for feature_name, feature_description in guide_items:
+            st.markdown(f"**{feature_name}**")
+            st.write(feature_description)
+
+
 PAGE_DESCRIPTIONS = {
     "Overview": "Headline indicators, historical context and a guided market snapshot.",
     "Commodity breakdown": "Compare commodity chapters, category mix and monthly patterns.",
@@ -2146,6 +2214,9 @@ st.markdown(
 )
 
 page = st.session_state.get("petrotrade_active_page", "Overview")
+
+# Page-level help is available consistently across the workspace.
+render_feature_guide(page)
 
 # =============================================================================
 # PAGE 1: OVERVIEW
