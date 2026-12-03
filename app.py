@@ -870,14 +870,22 @@ def parse_trade_csv(file_bytes: bytes, flow_label: str) -> pd.DataFrame:
     long_df["Value_USD_Bn"] = long_df["Value_USD_Mn"] / 1000
     long_df["Trade Flow"] = flow_label
 
-    def commodity_name(code, description):
-        return COMMODITY_INFO.get(code, {}).get("commodity", description.rstrip(" ."))
-
-    def category_name(code, description):
-        return COMMODITY_INFO.get(code, {}).get("category", "Other / unclassified HS chapter")
-
-    long_df["Commodity"] = [commodity_name(code, desc) for code, desc in zip(long_df["HS Code"], long_df["HS Description"])]
-    long_df["Commodity Category"] = [category_name(code, desc) for code, desc in zip(long_df["HS Code"], long_df["HS Description"])]
+    # Vectorized dictionary mapping avoids Python function calls for every
+    # melted monthly record, which matters for larger DGCIS extracts.
+    commodity_lookup = {
+        int(code): info["commodity"] for code, info in COMMODITY_INFO.items()
+    }
+    category_lookup = {
+        int(code): info["category"] for code, info in COMMODITY_INFO.items()
+    }
+    mapped_commodities = long_df["HS Code"].map(commodity_lookup)
+    mapped_categories = long_df["HS Code"].map(category_lookup)
+    long_df["Commodity"] = mapped_commodities.where(
+        mapped_commodities.notna(), long_df["HS Description"].str.rstrip(" .")
+    )
+    long_df["Commodity Category"] = mapped_categories.fillna(
+        "Other / unclassified HS chapter"
+    )
     long_df["CountryKey"] = long_df["Country Name"].str.upper().str.strip()
     long_df["DisplayCountry"] = long_df["CountryKey"].map(COUNTRY_ALIASES).fillna(long_df["Country Name"])
     # The TOTAL row is an aggregate and should never be summed with country rows.
@@ -1023,7 +1031,7 @@ def style_fig(fig, height=360, legend=True):
         showlegend=legend,
         clickmode="event+select",
         hovermode="closest",
-        transition=dict(duration=360, easing="cubic-in-out"),
+        # Static chart updates avoid browser-side animation work on reruns.
     )
     fig.update_xaxes(showgrid=False, zeroline=False, linecolor="#3B4F6A", tickfont=dict(color="#A9B9CC"), title_font=dict(color="#C2CFDE"), ticks="outside")
     fig.update_yaxes(showgrid=True, gridcolor="rgba(139,160,188,.16)", zeroline=False, linecolor="#3B4F6A", tickfont=dict(color="#A9B9CC"), title_font=dict(color="#C2CFDE"), ticks="outside")
@@ -1086,6 +1094,7 @@ def named_rows(frame):
     return frame[~frame["CountryKey"].isin(EXCLUDED_MARKETS)].copy()
 
 
+@st.cache_data(show_spinner=False, max_entries=24)
 def detect_monthly_anomalies(
     monthly_frame,
     entity_column,
@@ -1268,19 +1277,18 @@ def compact_height(rows, min_height=120, max_height=440):
 
 def select_months_for_flows(df, selected_year):
     """Use months common to every loaded flow for fair side-by-side comparisons."""
-    year_data = df[df["Year"] == selected_year]
-    flow_month_sets = []
-    for flow_name in sorted(year_data["Trade Flow"].dropna().unique()):
-        months = set(year_data.loc[year_data["Trade Flow"] == flow_name, "MonthNum"].unique().tolist())
-        if months:
-            flow_month_sets.append(months)
+    year_data = df.loc[df["Year"].eq(selected_year), ["Trade Flow", "MonthNum"]]
+    if year_data.empty:
+        return []
+    flow_month_sets = [
+        set(group["MonthNum"].dropna().astype(int).unique().tolist())
+        for _, group in year_data.groupby("Trade Flow", sort=True)
+    ]
+    flow_month_sets = [months for months in flow_month_sets if months]
     if not flow_month_sets:
         return []
     common = set.intersection(*flow_month_sets)
-    if common:
-        return sorted(common)
-    # Defensive fallback for files whose coverage doesn't overlap at all.
-    return sorted(set.union(*flow_month_sets))
+    return sorted(common if common else set.union(*flow_month_sets))
 
 
 def build_commodity_ledger(current_data, prior_data, commodity_names, available_flows):
@@ -1948,6 +1956,13 @@ with st.expander("Data sources · verify direction or connect import/export file
             exports_upload = st.file_uploader("Additional exports CSV", type=["csv"], key="exports_csv_main")
         st.caption("For a real import/export comparison, load direction-verified files with matching HS chapters and comparable reporting months. The app never infers direction from values.")
 
+    with st.expander("Performance diagnostics", expanded=False):
+        diag_cols = st.columns(3)
+        diag_cols[0].metric("Parsed records", f"{dataset_row_count:,}")
+        diag_cols[1].metric("Dataset columns", f"{dataset_column_count:,}")
+        diag_cols[2].metric("Approx. DataFrame memory", f"{dataset_memory_mb:,.1f} MB")
+        st.caption("This estimates the parsed DataFrame footprint, not total application or browser memory.")
+
 if not DATA_FILE.exists() and base_bytes is None:
     st.info("Upload a primary DGCIS CSV in Data connections to start the analysis.")
     st.stop()
@@ -1965,13 +1980,32 @@ if data.empty:
     st.error("No valid trade records were found in the selected CSV files.")
     st.stop()
 
+# Lightweight dataset diagnostics, calculated once after cached data assembly.
+dataset_memory_mb = data.memory_usage(index=True, deep=True).sum() / (1024 ** 2)
+dataset_row_count = len(data)
+dataset_column_count = len(data.columns)
+
 years = sorted(data["Year"].unique().tolist())
 latest_year = max(years)
 
 
+# Small lookups avoid repeatedly scanning the full trade table from widget
+# label callbacks during Streamlit reruns.
+months_by_year = (
+    data.groupby("Year", sort=True)["MonthNum"]
+    .agg(lambda values: tuple(sorted(values.unique().tolist())))
+    .to_dict()
+)
+hs_code_by_commodity = (
+    data.drop_duplicates("Commodity")
+    .set_index("Commodity")["HS Code"]
+    .astype(int)
+    .to_dict()
+)
+
 def year_label(y):
-    months = sorted(data.loc[data["Year"] == y, "MonthNum"].unique().tolist())
-    return f"{y} · YTD ({len(months)} months)" if len(months) < 12 else str(y)
+    month_count = len(months_by_year.get(y, ()))
+    return f"{y} · YTD ({month_count} months)" if month_count < 12 else str(y)
 
 
 commodity_options = sorted(
@@ -2090,7 +2124,7 @@ with st.form("global_market_filters", border=True):
             default=family_chapter_options,
             key="workspace_commodities_main",
             help="Choose HS chapters within the selected families. Available groups: 27, 28, 29, 39 and 40.",
-            format_func=lambda name: f"HS {int(data.loc[data['Commodity'] == name, 'HS Code'].iloc[0])} · {name}" if not data.loc[data["Commodity"] == name, "HS Code"].empty else name,
+            format_func=lambda name: f"HS {hs_code_by_commodity[name]} · {name}" if name in hs_code_by_commodity else name,
         )
     with row_two[2]:
         selected_trend_style = st.selectbox(
@@ -3061,7 +3095,7 @@ if page == "Overview":
                 "Commodity to stress-test",
                 options=selected_commodities,
                 key="scenario_commodity_main",
-                format_func=lambda name: f"HS {int(data.loc[data['Commodity'] == name, 'HS Code'].iloc[0])} · {name}" if not data.loc[data["Commodity"] == name, "HS Code"].empty else name,
+                format_func=lambda name: f"HS {hs_code_by_commodity[name]} · {name}" if name in hs_code_by_commodity else name,
             )
             scenario_growth = st.slider(
                 "Assumed value change (%)",
@@ -3825,7 +3859,7 @@ elif page == "Commodity deep dive":
             selected_commodities,
             index=selected_commodities.index(deep_default_commodity),
             key="commodity_deep_dive_selected",
-            format_func=lambda name: f"HS {int(data.loc[data['Commodity'] == name, 'HS Code'].iloc[0])} · {name}",
+            format_func=lambda name: f"HS {hs_code_by_commodity[name]} · {name}" if name in hs_code_by_commodity else name,
             help="Choose one of the HS chapters enabled in the live analysis controls.",
         )
     with deep_control_cols[1]:
