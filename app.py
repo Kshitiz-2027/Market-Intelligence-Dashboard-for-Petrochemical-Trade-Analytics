@@ -1956,13 +1956,6 @@ with st.expander("Data sources · verify direction or connect import/export file
             exports_upload = st.file_uploader("Additional exports CSV", type=["csv"], key="exports_csv_main")
         st.caption("For a real import/export comparison, load direction-verified files with matching HS chapters and comparable reporting months. The app never infers direction from values.")
 
-    with st.expander("Performance diagnostics", expanded=False):
-        diag_cols = st.columns(3)
-        diag_cols[0].metric("Parsed records", f"{dataset_row_count:,}")
-        diag_cols[1].metric("Dataset columns", f"{dataset_column_count:,}")
-        diag_cols[2].metric("Approx. DataFrame memory", f"{dataset_memory_mb:,.1f} MB")
-        st.caption("This estimates the parsed DataFrame footprint, not total application or browser memory.")
-
 if not DATA_FILE.exists() and base_bytes is None:
     st.info("Upload a primary DGCIS CSV in Data connections to start the analysis.")
     st.stop()
@@ -1984,6 +1977,14 @@ if data.empty:
 dataset_memory_mb = data.memory_usage(index=True, deep=True).sum() / (1024 ** 2)
 dataset_row_count = len(data)
 dataset_column_count = len(data.columns)
+
+# Render diagnostics only after the source data has been loaded and validated.
+with st.expander("Performance diagnostics", expanded=False):
+    diag_cols = st.columns(3)
+    diag_cols[0].metric("Parsed records", f"{dataset_row_count:,}")
+    diag_cols[1].metric("Dataset columns", f"{dataset_column_count:,}")
+    diag_cols[2].metric("Approx. DataFrame memory", f"{dataset_memory_mb:,.1f} MB")
+    st.caption("This estimates the parsed DataFrame footprint, not total application or browser memory.")
 
 years = sorted(data["Year"].unique().tolist())
 latest_year = max(years)
