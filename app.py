@@ -22,7 +22,12 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-DATA_FILE = Path(__file__).parent / "DGCIS_DATA.csv"
+PROJECT_DIR = Path(__file__).resolve().parent
+DATA_FILE = PROJECT_DIR / "data" / "DGCIS_DATA.csv"
+# External-data paths follow the user's current project folder structure exactly.
+PPAC_MONTHLY_FILE = PROJECT_DIR / "data" / "processed" / "ppac" / "ppac_monthly_consumption.csv"
+PPAC_ANNUAL_FILE = PROJECT_DIR / "data" / "processed" / "ppac" / "ppac_annual_consumption.csv"
+WORLD_BANK_PRICE_FILE = PROJECT_DIR / "data" / "processed" / "worldbank" / "world_bank_monthly_prices.csv"
 MONTH_RE = re.compile(r"^[A-Za-z]+-\d{4}_USD_Mn$")
 MONTH_ORDER = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
@@ -826,6 +831,26 @@ div[data-testid="stPlotlyChart"] .modebar-btn:hover path { fill: #8FB5FF !import
 def read_local_source(file_path: str, modified_ns: int, file_size: int) -> bytes:
     """Read a local CSV once per file version; mtime and size invalidate the cache."""
     return Path(file_path).read_bytes()
+
+
+@st.cache_data(show_spinner=False)
+def load_external_csv(file_path: str, modified_ns: int, file_size: int) -> pd.DataFrame:
+    """Load a processed external CSV, caching by its file version."""
+    return pd.read_csv(file_path, low_memory=False)
+
+
+def load_external_dataset(path: Path, label: str) -> pd.DataFrame:
+    """Load one optional processed dataset with a clear, non-fatal error message."""
+    if not path.exists():
+        st.warning(f"{label} is not available at `{path.relative_to(PROJECT_DIR)}`. "
+                   "Run `python preprocess_external_data.py` after confirming the raw files are in `data/external/`.")
+        return pd.DataFrame()
+    try:
+        stat = path.stat()
+        return load_external_csv(str(path), stat.st_mtime_ns, stat.st_size)
+    except Exception as exc:
+        st.error(f"Could not load {label}: {exc}")
+        return pd.DataFrame()
 
 
 @st.cache_data(show_spinner=False)
@@ -1835,6 +1860,13 @@ FEATURE_GUIDES = {
         ("Partner profile", "Shows a selected market's monthly movement and commodity composition."),
         ("Two-market comparison", "Compares two selected partners on recorded value, comparable-period growth, market share, monthly trend and commodity mix."),
     ],
+    "Price Intelligence": [
+        ("Crude benchmark selector", "Choose the World Bank crude-oil average, Brent, Dubai or WTI monthly benchmark. Each series retains its source unit, normally US dollars per barrel."),
+        ("Historical price trend", "Shows the selected benchmark over the available monthly history. Missing source observations remain missing rather than being treated as zero."),
+        ("Price movement indicators", "Reports the latest available observation, month-on-month change and year-on-year change when the required comparison months exist."),
+        ("Trade-value context", "Compares the selected benchmark with DGCIS recorded trade value by month using separate axes. This is descriptive and does not establish causation."),
+        ("PPAC consumption context", "Shows monthly product consumption and annual financial-year consumption separately. The two frequencies and their units are not mixed."),
+    ],
     "Anomaly Monitor": [
         ("Anomaly detection", "Checks each commodity or partner-market month against its own previous monthly history. At least six earlier observations are required."),
         ("Severity levels", "Classifies unusual values as Moderate, High or Critical using the absolute statistical anomaly score."),
@@ -1870,6 +1902,7 @@ PAGE_DESCRIPTIONS = {
     "Imports vs exports": "Compare direction-verified import and export observations.",
     "Partner markets": "Explore named partner rankings and country-level trade patterns.",
     "Anomaly Monitor": "Detect unusual monthly movements against each entity's trailing history.",
+    "Price Intelligence": "Explore global crude benchmarks alongside India's recorded trade and petroleum consumption context.",
     "Data & methodology": "Inspect the source records, calculations, definitions and limitations.",
 }
 workspace_description = PAGE_DESCRIPTIONS.get(workspace_page_for_header, "Explore the selected trade records and analytical views.")
@@ -1896,6 +1929,7 @@ NAV_ITEMS = [
     ("Concentration & risk", "⚑ Risk", "Review partner concentration and HHI signals"),
     ("Imports vs exports", "⇄ Trade flows", "Compare verified imports and exports"),
     ("Partner markets", "◎ Markets", "Explore partner-country rankings and trends"),
+    ("Price Intelligence", "◉ Prices", "Explore global crude benchmarks and domestic context"),
     ("Anomaly Monitor", "⌁ Anomalies", "Detect unusual monthly movements against historical baselines"),
     ("Data & methodology", "≡ Methods", "Inspect records, calculations and limitations"),
 ]
@@ -1911,7 +1945,7 @@ st.markdown(
     "<span class='navbar-hint'>Select a section to explore the data</span></div>",
     unsafe_allow_html=True,
 )
-nav_weights = [0.68, 0.78, 0.98, 0.86, 1.00, 0.76, 0.96, 0.74, 0.90, 0.80]
+nav_weights = [0.68, 0.78, 0.98, 0.86, 1.00, 0.76, 0.96, 0.74, 0.92, 0.90, 0.80]
 nav_columns = st.columns(nav_weights, gap="small")
 for nav_col, (target_page, nav_label, nav_help) in zip(nav_columns, NAV_ITEMS):
     with nav_col:
@@ -1937,7 +1971,7 @@ with st.expander("Data sources · verify direction or connect import/export file
         if DATA_FILE.exists():
             source_stat = DATA_FILE.stat()
             base_bytes = read_local_source(str(DATA_FILE), source_stat.st_mtime_ns, source_stat.st_size)
-            st.caption("Primary dataset found: DGCIS_DATA.csv")
+            st.caption(f"Primary dataset found: `{DATA_FILE.relative_to(PROJECT_DIR)}`")
         else:
             primary_upload = st.file_uploader("Upload primary DGCIS CSV", type=["csv"], key="primary_trade_csv_main")
             base_bytes = primary_upload.getvalue() if primary_upload is not None else None
@@ -3128,6 +3162,166 @@ if page == "Overview":
                               hovertemplate="%{x}<br>US$%{y:,.2f}B<extra></extra>")
             fig.update_layout(showlegend=False, yaxis_title="Value (US$ billion)", xaxis_title="", margin=dict(l=10, r=15, t=25, b=15))
             render_chart(fig, "overview_scenario_lab", 300, legend=False)
+
+# =============================================================================
+# COMMIT 26: PRICE INTELLIGENCE
+# =============================================================================
+elif page == "Price Intelligence":
+    section(
+        "GLOBAL COMMODITY CONTEXT / PRICE INTELLIGENCE",
+        "Track crude benchmarks alongside India's trade activity",
+        "Explore historical World Bank crude-oil benchmarks, compare monthly movements, and add PPAC consumption as domestic context. Price and trade values remain separate measures.",
+    )
+
+    price_data = load_external_dataset(WORLD_BANK_PRICE_FILE, "World Bank monthly price data")
+    ppac_monthly_data = load_external_dataset(PPAC_MONTHLY_FILE, "PPAC monthly consumption data")
+    ppac_annual_data = load_external_dataset(PPAC_ANNUAL_FILE, "PPAC annual consumption data")
+
+    if price_data.empty:
+        empty_state(
+            "World Bank price data is unavailable",
+            "The Price Intelligence page needs the processed World Bank monthly prices file.",
+            "Check that `data/processed/worldbank/world_bank_monthly_prices.csv` exists, then run the preprocessing script.",
+        )
+    else:
+        price_data["Date"] = pd.to_datetime(price_data["Date"], errors="coerce")
+        price_data["Price"] = pd.to_numeric(price_data["Price"], errors="coerce")
+        price_data = price_data.dropna(subset=["Date", "Price", "Commodity"]).copy()
+        crude_benchmarks = [
+            "Crude oil, average", "Crude oil, Brent", "Crude oil, Dubai", "Crude oil, WTI"
+        ]
+        available_benchmarks = [name for name in crude_benchmarks if name in set(price_data["Commodity"])]
+
+        if not available_benchmarks:
+            st.warning("The processed World Bank file does not contain the expected crude-oil benchmark series.")
+        else:
+            control_a, control_b, control_c = st.columns([1.1, 1, 1])
+            with control_a:
+                selected_benchmark = st.selectbox(
+                    "Crude benchmark", available_benchmarks,
+                    index=available_benchmarks.index("Crude oil, average") if "Crude oil, average" in available_benchmarks else 0,
+                    key="price_intelligence_benchmark",
+                )
+            with control_b:
+                history_choice = st.selectbox(
+                    "Historical window", ["All available history", "Last 10 years", "Last 5 years", "Last 2 years"],
+                    key="price_intelligence_window",
+                )
+            with control_c:
+                show_trade_context = st.checkbox("Compare with DGCIS trade value", value=True, key="price_intelligence_trade_context")
+
+            selected_prices = price_data[price_data["Commodity"] == selected_benchmark].copy()
+            selected_prices = selected_prices.sort_values("Date")
+            if history_choice != "All available history" and not selected_prices.empty:
+                years_back = {"Last 10 years": 10, "Last 5 years": 5, "Last 2 years": 2}[history_choice]
+                cutoff = selected_prices["Date"].max() - pd.DateOffset(years=years_back)
+                selected_prices = selected_prices[selected_prices["Date"] >= cutoff].copy()
+
+            if selected_prices.empty:
+                empty_state("No benchmark observations", "No observations are available for this benchmark and historical window.")
+            else:
+                selected_prices = selected_prices.sort_values("Date").reset_index(drop=True)
+                latest_row = selected_prices.iloc[-1]
+                latest_date = latest_row["Date"]
+                latest_price = float(latest_row["Price"])
+                previous_month = selected_prices[selected_prices["Date"] == latest_date - pd.DateOffset(months=1)]
+                previous_year = selected_prices[selected_prices["Date"] == latest_date - pd.DateOffset(years=1)]
+                mom_change = ((latest_price / float(previous_month.iloc[-1]["Price"])) - 1) * 100 if not previous_month.empty and float(previous_month.iloc[-1]["Price"]) != 0 else np.nan
+                yoy_change = ((latest_price / float(previous_year.iloc[-1]["Price"])) - 1) * 100 if not previous_year.empty and float(previous_year.iloc[-1]["Price"]) != 0 else np.nan
+                unit_label = str(latest_row.get("Unit", "Source unit"))
+
+                k1, k2, k3, k4 = st.columns(4, gap="medium")
+                k1.metric("LATEST OBSERVATION", f"${latest_price:,.2f}", latest_date.strftime("%b %Y"))
+                k2.metric("MONTH-ON-MONTH", f"{mom_change:+.1f}%" if pd.notna(mom_change) else "—", "vs. previous calendar month")
+                k3.metric("YEAR-ON-YEAR", f"{yoy_change:+.1f}%" if pd.notna(yoy_change) else "—", "vs. same month previous year")
+                k4.metric("AVAILABLE OBSERVATIONS", f"{len(selected_prices):,}", unit_label)
+
+                st.caption(f"Source: World Bank Commodity Markets Pink Sheet · {selected_benchmark} · Unit: {unit_label}. Latest observation in the selected series: {latest_date:%B %Y}.")
+                section("01 / BENCHMARK HISTORY", f"{selected_benchmark} price movement", "Monthly nominal benchmark values from the World Bank workbook. Gaps in the source are not interpolated.")
+                price_fig = px.line(
+                    selected_prices, x="Date", y="Price", markers=False,
+                    labels={"Date": "Month", "Price": f"Price ({unit_label})"},
+                    color_discrete_sequence=[TEAL],
+                )
+                price_fig.update_traces(hovertemplate="%{x|%b %Y}<br>Price: $%{y:,.2f}<extra></extra>")
+                price_fig.update_layout(yaxis_title=f"{unit_label}", xaxis_title="", margin=dict(l=10, r=15, t=25, b=10))
+                render_chart(price_fig, "price_intelligence_historical_trend", 390, legend=False)
+
+                benchmark_compare = price_data[price_data["Commodity"].isin(available_benchmarks)].copy()
+                benchmark_compare = benchmark_compare.sort_values("Date")
+                section("02 / BENCHMARK COMPARISON", "How do the crude benchmarks differ?", "Compare the four benchmark series where observations overlap. The chart retains the source's USD-per-barrel units.")
+                compare_fig = px.line(
+                    benchmark_compare, x="Date", y="Price", color="Commodity",
+                    labels={"Date": "Month", "Price": "Price (USD/barrel)", "Commodity": "Benchmark"},
+                    color_discrete_sequence=PALETTE,
+                )
+                compare_fig.update_layout(yaxis_title="USD per barrel", xaxis_title="", margin=dict(l=10, r=15, t=25, b=10), legend_title_text="")
+                render_chart(compare_fig, "price_intelligence_benchmark_comparison", 390, legend=True)
+
+                if show_trade_context:
+                    section("03 / TRADE CONTEXT", "Benchmark prices and recorded trade value", "Monthly DGCIS values are aggregated using the applied commodity, partner-market and month filters. The two measures use separate axes and should not be interpreted as a causal relationship.")
+                    trade_monthly = base_filtered.groupby(["Year", "MonthNum"], as_index=False)["Value_USD_Mn"].sum()
+                    trade_monthly["Date"] = pd.to_datetime(dict(year=trade_monthly["Year"], month=trade_monthly["MonthNum"], day=1), errors="coerce")
+                    trade_monthly = trade_monthly.dropna(subset=["Date"])
+                    trade_monthly = trade_monthly[trade_monthly["Date"].between(selected_prices["Date"].min(), selected_prices["Date"].max())]
+                    price_trade = selected_prices[["Date", "Price"]].merge(trade_monthly[["Date", "Value_USD_Mn"]], on="Date", how="inner")
+                    if price_trade.empty:
+                        st.info("There are no overlapping months between the selected benchmark window and the currently loaded DGCIS trade records.")
+                    else:
+                        trade_fig = go.Figure()
+                        trade_fig.add_trace(go.Scatter(x=price_trade["Date"], y=price_trade["Price"], name=f"{selected_benchmark} ({unit_label})", mode="lines", yaxis="y1", line=dict(color=TEAL, width=2.5)))
+                        trade_fig.add_trace(go.Scatter(x=price_trade["Date"], y=price_trade["Value_USD_Mn"] / 1000, name="DGCIS recorded value (US$ B)", mode="lines", yaxis="y2", line=dict(color="#F2B84B", width=2.2)))
+                        trade_fig.update_layout(
+                            yaxis=dict(title=f"Crude price ({unit_label})"),
+                            yaxis2=dict(title="DGCIS recorded value (US$ B)", overlaying="y", side="right"),
+                            xaxis_title="", hovermode="x unified", margin=dict(l=10, r=20, t=25, b=10),
+                            legend=dict(orientation="h", y=1.12),
+                        )
+                        render_chart(trade_fig, "price_intelligence_trade_context", 400, legend=True)
+                        st.caption(f"Overlapping monthly observations: {len(price_trade):,}. DGCIS value is the sum of the applied trade-data scope; when multiple flows are loaded, it is a combined recorded value, not a net balance.")
+
+                section("04 / DOMESTIC CONSUMPTION CONTEXT", "What does PPAC report about petroleum consumption?", "PPAC monthly and annual datasets are displayed separately because their reporting frequencies and units differ.")
+                ppac_left, ppac_right = st.columns(2, gap="large")
+                with ppac_left:
+                    st.markdown("**Monthly product consumption**")
+                    if not ppac_monthly_data.empty:
+                        ppac_monthly_data["Date"] = pd.to_datetime(ppac_monthly_data["Date"], errors="coerce")
+                        ppac_monthly_data["Quantity"] = pd.to_numeric(ppac_monthly_data["Quantity"], errors="coerce")
+                        products = sorted(ppac_monthly_data["Product"].dropna().unique().tolist())
+                        if products:
+                            chosen_product = st.selectbox("PPAC product", products, key="price_intelligence_ppac_product")
+                            product_history = ppac_monthly_data[ppac_monthly_data["Product"] == chosen_product].dropna(subset=["Date", "Quantity"]).sort_values("Date")
+                            ppac_fig = px.line(product_history, x="Date", y="Quantity", markers=True, labels={"Date": "Month", "Quantity": "Consumption (000 metric tonnes)"}, color_discrete_sequence=["#62C6B8"])
+                            ppac_fig.update_layout(xaxis_title="", yaxis_title="000 metric tonnes", margin=dict(l=10, r=10, t=20, b=10))
+                            render_chart(ppac_fig, "price_intelligence_ppac_monthly", 300, legend=False)
+                            st.caption(f"PPAC monthly CSV · {chosen_product} · quantity in thousand metric tonnes.")
+                    else:
+                        st.info("PPAC monthly consumption file is not available.")
+                with ppac_right:
+                    st.markdown("**Annual consumption (Ready Reckoner, table 6.1)**")
+                    if not ppac_annual_data.empty:
+                        ppac_annual_data["Consumption"] = pd.to_numeric(ppac_annual_data["Consumption"], errors="coerce")
+                        annual_products = sorted(ppac_annual_data["Product"].dropna().unique().tolist())
+                        if annual_products:
+                            chosen_annual_product = st.selectbox("Annual product", annual_products, key="price_intelligence_ppac_annual_product")
+                            annual_history = ppac_annual_data[ppac_annual_data["Product"] == chosen_annual_product].dropna(subset=["Consumption"]).copy()
+                            annual_history = annual_history.sort_values("FinancialYear")
+                            annual_fig = px.bar(annual_history, x="FinancialYear", y="Consumption", labels={"FinancialYear": "Financial year", "Consumption": "Consumption (MMT)"}, color_discrete_sequence=["#5B8DEF"])
+                            annual_fig.update_layout(xaxis_title="", yaxis_title="Million metric tonnes", margin=dict(l=10, r=10, t=20, b=10))
+                            render_chart(annual_fig, "price_intelligence_ppac_annual", 300, legend=False)
+                            st.caption("PPAC Ready Reckoner worksheet 6.1 · annual quantities in million metric tonnes.")
+                    else:
+                        st.info("PPAC annual consumption file is not available.")
+
+                with st.expander("Data sources, definitions and limitations", expanded=False):
+                    st.markdown(
+                        "- **World Bank:** Monthly Prices worksheet from the Commodity Markets Pink Sheet workbook. Benchmark prices are nominal USD series; units are retained from the source.\n"
+                        "- **PPAC monthly:** Product consumption in thousand metric tonnes; uploaded coverage is April 2020 to August 2023.\n"
+                        "- **PPAC annual:** Ready Reckoner worksheet 6.1, reported in million metric tonnes by financial year.\n"
+                        "- **DGCIS:** Trade values are recorded in US dollars. They are not physical quantities and are not directly comparable to PPAC consumption.\n"
+                        "- No annual-to-monthly interpolation, missing-value filling, or causal inference is performed."
+                    )
+
 
 # =============================================================================
 # COMMIT 23: TRADE ANOMALY & OUTLIER MONITOR
