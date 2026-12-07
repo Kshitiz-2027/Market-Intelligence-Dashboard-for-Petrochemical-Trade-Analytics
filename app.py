@@ -27,6 +27,9 @@ DATA_FILE = PROJECT_DIR / "data" / "DGCIS_DATA.csv"
 # External-data paths follow the user's current project folder structure exactly.
 PPAC_MONTHLY_FILE = PROJECT_DIR / "data" / "processed" / "ppac" / "ppac_monthly_consumption.csv"
 PPAC_ANNUAL_FILE = PROJECT_DIR / "data" / "processed" / "ppac" / "ppac_annual_consumption.csv"
+PPAC_LPG_FILE = PROJECT_DIR / "data" / "processed" / "ppac" / "ppac_lpg_marketing.csv"
+PPAC_STATE_PRODUCT_FILE = PROJECT_DIR / "data" / "processed" / "ppac" / "ppac_state_product_sales.csv"
+PPAC_STATE_ANNUAL_FILE = PROJECT_DIR / "data" / "processed" / "ppac" / "ppac_state_annual_sales.csv"
 WORLD_BANK_PRICE_FILE = PROJECT_DIR / "data" / "processed" / "worldbank" / "world_bank_monthly_prices.csv"
 MONTH_RE = re.compile(r"^[A-Za-z]+-\d{4}_USD_Mn$")
 MONTH_ORDER = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -1119,6 +1122,50 @@ def named_rows(frame):
     return frame[~frame["CountryKey"].isin(EXCLUDED_MARKETS)].copy()
 
 
+def build_yoy_movers(current_frame, prior_frame, entity_column):
+    """Build comparable YoY movements for entities present in both periods.
+
+    Entities missing from either period are excluded rather than being treated
+    as zero, because an absent record is not proof of zero trade.
+    """
+    columns = [
+        entity_column,
+        "Current value (US$ M)",
+        "Prior value (US$ M)",
+        "Change (US$ M)",
+        "YoY change (%)",
+    ]
+    if current_frame.empty or prior_frame.empty:
+        return pd.DataFrame(columns=columns)
+
+    current_values = (
+        current_frame.groupby(entity_column, dropna=True)["Value_USD_Mn"]
+        .sum()
+        .rename("Current value (US$ M)")
+    )
+    prior_values = (
+        prior_frame.groupby(entity_column, dropna=True)["Value_USD_Mn"]
+        .sum()
+        .rename("Prior value (US$ M)")
+    )
+    # Inner join deliberately compares only entities observed in both periods.
+    comparison = pd.concat([current_values, prior_values], axis=1, join="inner").reset_index()
+    if comparison.empty:
+        return pd.DataFrame(columns=columns)
+
+    comparison["Change (US$ M)"] = (
+        comparison["Current value (US$ M)"] - comparison["Prior value (US$ M)"]
+    )
+    comparison["YoY change (%)"] = np.where(
+        comparison["Prior value (US$ M)"] > 0,
+        (comparison["Change (US$ M)"] / comparison["Prior value (US$ M)"]) * 100,
+        np.nan,
+    )
+    return comparison[columns].sort_values(
+        "Change (US$ M)", ascending=False
+    ).reset_index(drop=True)
+
+
 @st.cache_data(show_spinner=False, max_entries=24)
 def detect_monthly_anomalies(
     monthly_frame,
@@ -1821,6 +1868,7 @@ workspace_page_for_header = st.session_state.get("petrotrade_active_page", "Over
 FEATURE_GUIDES = {
     "Overview": [
         ("Headline KPIs", "Summarises the selected-period recorded trade value, year-on-year movement, leading commodity share and number of named partner markets."),
+        ("Automated market insights", "Generates rule-based observations about the largest comparable commodity gains and declines, partner-market momentum and current-period concentration using the applied filters."),
         ("Monthly trend", "Plots monthly recorded values for the selected year against the same months in the previous year, helping you spot changes over time."),
         ("Executive readout", "Highlights the largest commodity, leading named partner and strongest month in the applied selection. These are descriptive signals, not forecasts."),
         ("Historical context", "Places the selected period alongside earlier years so you can see how the current level compares with the available history."),
@@ -1867,6 +1915,13 @@ FEATURE_GUIDES = {
         ("Trade-value context", "Compares the selected benchmark with DGCIS recorded trade value by month using separate axes. This is descriptive and does not establish causation."),
         ("PPAC consumption context", "Shows monthly product consumption and annual financial-year consumption separately. The two frequencies and their units are not mixed."),
     ],
+    "Domestic Fundamentals": [
+        ("Annual product consumption", "Tracks PPAC Table 6.1 consumption by product across financial years. Values are in million metric tonnes and are not interpolated into monthly figures."),
+        ("Monthly product consumption", "Shows the separate PPAC monthly CSV series by product in thousand metric tonnes. The uploaded monthly file covers April 2020 to August 2023."),
+        ("LPG supply and marketing", "Compares PPAC-reported LPG production, consumption, sales and imports from Table 7.1. The reported import-dependency fraction is shown as a percentage."),
+        ("State-wise sales history", "Ranks state and union-territory total petroleum-product sales from Table 6.4A for FY 2018-19 onward. Regional subtotals and All India Total are excluded from state rankings."),
+        ("State product mix", "Compares product-level sales by state for FY 2025-26 using Tables 6.3A and 6.3B. Figures are in thousand metric tonnes; per-capita values are shown only where provided."),
+    ],
     "Anomaly Monitor": [
         ("Anomaly detection", "Checks each commodity or partner-market month against its own previous monthly history. At least six earlier observations are required."),
         ("Severity levels", "Classifies unusual values as Moderate, High or Critical using the absolute statistical anomaly score."),
@@ -1903,6 +1958,7 @@ PAGE_DESCRIPTIONS = {
     "Partner markets": "Explore named partner rankings and country-level trade patterns.",
     "Anomaly Monitor": "Detect unusual monthly movements against each entity's trailing history.",
     "Price Intelligence": "Explore global crude benchmarks alongside India's recorded trade and petroleum consumption context.",
+    "Domestic Fundamentals": "Explore domestic petroleum consumption, LPG marketing and state-wise sales from PPAC.",
     "Data & methodology": "Inspect the source records, calculations, definitions and limitations.",
 }
 workspace_description = PAGE_DESCRIPTIONS.get(workspace_page_for_header, "Explore the selected trade records and analytical views.")
@@ -1930,6 +1986,7 @@ NAV_ITEMS = [
     ("Imports vs exports", "⇄ Trade flows", "Compare verified imports and exports"),
     ("Partner markets", "◎ Markets", "Explore partner-country rankings and trends"),
     ("Price Intelligence", "◉ Prices", "Explore global crude benchmarks and domestic context"),
+    ("Domestic Fundamentals", "⛽ Domestic", "Explore PPAC consumption, LPG and state-wise sales"),
     ("Anomaly Monitor", "⌁ Anomalies", "Detect unusual monthly movements against historical baselines"),
     ("Data & methodology", "≡ Methods", "Inspect records, calculations and limitations"),
 ]
@@ -1945,7 +2002,7 @@ st.markdown(
     "<span class='navbar-hint'>Select a section to explore the data</span></div>",
     unsafe_allow_html=True,
 )
-nav_weights = [0.68, 0.78, 0.98, 0.86, 1.00, 0.76, 0.96, 0.74, 0.92, 0.90, 0.80]
+nav_weights = [0.62, 0.72, 0.92, 0.80, 0.94, 0.72, 0.90, 0.70, 0.86, 0.86, 0.90, 0.76]
 nav_columns = st.columns(nav_weights, gap="small")
 for nav_col, (target_page, nav_label, nav_help) in zip(nav_columns, NAV_ITEMS):
     with nav_col:
@@ -2321,6 +2378,140 @@ if page == "Overview":
         insight_card("02", "Largest named partner", f"{top_partner['DisplayCountry']} is the largest named market at {fmt_money_mn(top_partner['Value_USD_Mn'])}. The top five markets represent {top5_share:.1f}% of named-market value." if top_partner is not None else "No named markets are available for this selection.")
     with i3:
         insight_card("03", "Monthly high", f"{peak['Month']} is the strongest month in {selected_year} at {fmt_money_mn(peak['Value_USD_Mn'])}. This is a descriptive peak, not a forecast." if peak is not None else "No monthly peak is available.")
+
+    # -------------------------------------------------------------------------
+    # COMMIT 28: RULE-BASED AUTOMATED MARKET INSIGHTS
+    # -------------------------------------------------------------------------
+    st.write("")
+    section(
+        "AUTOMATED MARKET INSIGHTS",
+        "What changed, and where should you look closer?",
+        "Evidence-based observations generated from the currently applied filters. The comparison uses the same selected months in the prior year and does not infer causes.",
+    )
+    st.caption(
+        f"Analysis scope: {period_label} versus the same months in {prior_year}. "
+        "Only commodities and named markets present in both periods are ranked. Missing records are not assumed to represent zero trade."
+    )
+
+    commodity_movers = build_yoy_movers(current, prior, "Commodity")
+    partner_movers = build_yoy_movers(named_rows(current), named_rows(prior), "DisplayCountry")
+
+    top_commodity_gain = (
+        commodity_movers[commodity_movers["Change (US$ M)"] > 0]
+        .sort_values("Change (US$ M)", ascending=False).head(1)
+    ) if not commodity_movers.empty else pd.DataFrame()
+    top_commodity_decline = (
+        commodity_movers[commodity_movers["Change (US$ M)"] < 0]
+        .sort_values("Change (US$ M)", ascending=True).head(1)
+    ) if not commodity_movers.empty else pd.DataFrame()
+    top_partner_growth = (
+        partner_movers.dropna(subset=["YoY change (%)"])
+        .sort_values("YoY change (%)", ascending=False).head(1)
+    ) if not partner_movers.empty else pd.DataFrame()
+
+    auto_cols = st.columns(3, gap="medium")
+    with auto_cols[0]:
+        if not top_commodity_gain.empty:
+            row = top_commodity_gain.iloc[0]
+            insight_card(
+                "A1", "Largest commodity gain",
+                f"{row['Commodity']} added {fmt_money_mn(row['Change (US$ M)'])} versus the comparable period, moving from {fmt_money_mn(row['Prior value (US$ M)'])} to {fmt_money_mn(row['Current value (US$ M)'])}."
+            )
+        else:
+            insight_card("A1", "Largest commodity gain", "No positive commodity movement can be ranked from entities present in both comparison periods.")
+    with auto_cols[1]:
+        if not top_commodity_decline.empty:
+            row = top_commodity_decline.iloc[0]
+            insight_card(
+                "A2", "Largest commodity decline",
+                f"{row['Commodity']} declined by {fmt_money_mn(abs(row['Change (US$ M)']))} versus the comparable period."
+            )
+        else:
+            insight_card("A2", "Largest commodity decline", "No negative commodity movement was found among comparable entities.")
+    with auto_cols[2]:
+        if not top_partner_growth.empty:
+            row = top_partner_growth.iloc[0]
+            insight_card(
+                "A3", "Fastest-growing named market",
+                f"{row['DisplayCountry']} recorded {row['YoY change (%)']:+.1f}% growth, an absolute change of {fmt_money_mn(row['Change (US$ M)'])}. Check the absolute movement alongside the percentage."
+            )
+        else:
+            insight_card("A3", "Fastest-growing named market", "No named market with a positive prior-period baseline is available for a growth-rate comparison.")
+
+    if prior.empty:
+        st.info(
+            f"No comparable trade records are available for {prior_year} in the selected scope. "
+            "Automated year-on-year movement insights will appear when both periods contain records."
+        )
+    else:
+        left_movers, right_movers = st.columns(2, gap="large")
+
+        def _top_and_bottom(frame):
+            if frame.empty:
+                return frame.copy()
+            positive = frame[frame["Change (US$ M)"] > 0].nlargest(5, "Change (US$ M)")
+            negative = frame[frame["Change (US$ M)"] < 0].nsmallest(5, "Change (US$ M)")
+            return pd.concat([positive, negative], ignore_index=True).drop_duplicates().sort_values(
+                "Change (US$ M)", ascending=False
+            )
+
+        commodity_detail = _top_and_bottom(commodity_movers)
+        partner_detail = _top_and_bottom(partner_movers)
+        with left_movers:
+            st.markdown("**Commodity movement drivers**")
+            if commodity_detail.empty:
+                st.info("No commodities have records in both comparison periods.")
+            else:
+                st.dataframe(
+                    commodity_detail,
+                    use_container_width=True,
+                    hide_index=True,
+                    height=compact_height(len(commodity_detail), max_height=340),
+                    column_config={
+                        "Current value (US$ M)": st.column_config.NumberColumn(format="$%.2fM"),
+                        "Prior value (US$ M)": st.column_config.NumberColumn(format="$%.2fM"),
+                        "Change (US$ M)": st.column_config.NumberColumn(format="$%.2fM"),
+                        "YoY change (%)": st.column_config.NumberColumn(format="%.1f%%"),
+                    },
+                )
+        with right_movers:
+            st.markdown("**Named partner-market movement drivers**")
+            if partner_detail.empty:
+                st.info("No named partner markets have records in both comparison periods.")
+            else:
+                st.dataframe(
+                    partner_detail,
+                    use_container_width=True,
+                    hide_index=True,
+                    height=compact_height(len(partner_detail), max_height=340),
+                    column_config={
+                        "Current value (US$ M)": st.column_config.NumberColumn(format="$%.2fM"),
+                        "Prior value (US$ M)": st.column_config.NumberColumn(format="$%.2fM"),
+                        "Change (US$ M)": st.column_config.NumberColumn(format="$%.2fM"),
+                        "YoY change (%)": st.column_config.NumberColumn(format="%.1f%%"),
+                    },
+                )
+
+        export_parts = []
+        if not commodity_movers.empty:
+            export_parts.append(commodity_movers.assign(Dimension="Commodity").rename(columns={"Commodity": "Entity"}))
+        if not partner_movers.empty:
+            export_parts.append(partner_movers.assign(Dimension="Partner market").rename(columns={"DisplayCountry": "Entity"}))
+        if export_parts:
+            insight_export = pd.concat(export_parts, ignore_index=True)
+            insight_export = insight_export[["Dimension", "Entity", "Current value (US$ M)", "Prior value (US$ M)", "Change (US$ M)", "YoY change (%)"]]
+            st.download_button(
+                "Download market insight evidence · CSV",
+                data=insight_export.to_csv(index=False).encode("utf-8-sig"),
+                file_name=f"petrotrade_market_insights_{selected_year}.csv",
+                mime="text/csv",
+                key="commit28_market_insight_export",
+            )
+
+    st.caption(
+        "These insights are rule-based summaries of recorded DGCIS values, not AI-generated explanations. "
+        "Large percentage changes can occur from small baselines; use absolute value changes and source coverage when interpreting them."
+    )
 
     st.write("")
     section("01 / TIME SERIES", "Is recorded value moving up or down?", "Monthly values compare the selected year with the same months in the preceding year.")
@@ -3320,6 +3511,343 @@ elif page == "Price Intelligence":
                         "- **PPAC annual:** Ready Reckoner worksheet 6.1, reported in million metric tonnes by financial year.\n"
                         "- **DGCIS:** Trade values are recorded in US dollars. They are not physical quantities and are not directly comparable to PPAC consumption.\n"
                         "- No annual-to-monthly interpolation, missing-value filling, or causal inference is performed."
+                    )
+
+
+# =============================================================================
+# COMMIT 27: DOMESTIC PETROLEUM FUNDAMENTALS
+# =============================================================================
+elif page == "Domestic Fundamentals":
+    section(
+        "PPAC / DOMESTIC FUNDAMENTALS",
+        "How is India's domestic petroleum market moving?",
+        "Explore domestic product consumption, LPG marketing and state-level petroleum sales using PPAC Ready Reckoner tables and the monthly consumption resource. Each frequency and source unit is kept separate.",
+    )
+    st.markdown(
+        "<div class='info-panel'><b>Reading this page:</b> annual product consumption is reported in million metric tonnes (MMT); monthly product consumption and LPG marketing quantities are in thousand metric tonnes (TMT); state-wise sales are also in TMT. Annual data is not allocated across months. State totals exclude source regional subtotals.</div>",
+        unsafe_allow_html=True,
+    )
+
+    ppac_monthly = load_external_dataset(PPAC_MONTHLY_FILE, "PPAC monthly consumption")
+    ppac_annual = load_external_dataset(PPAC_ANNUAL_FILE, "PPAC annual consumption")
+    ppac_lpg = load_external_dataset(PPAC_LPG_FILE, "PPAC LPG marketing (Table 7.1)")
+    ppac_state_products = load_external_dataset(PPAC_STATE_PRODUCT_FILE, "PPAC state product sales (Tables 6.3A/6.3B)")
+    ppac_state_annual = load_external_dataset(PPAC_STATE_ANNUAL_FILE, "PPAC state annual sales (Table 6.4A)")
+
+    available_blocks = [
+        not ppac_annual.empty or not ppac_monthly.empty,
+        not ppac_lpg.empty,
+        not ppac_state_annual.empty or not ppac_state_products.empty,
+    ]
+    if not any(available_blocks):
+        st.warning(
+            "The PPAC processed files for this page are not available yet. "
+            "Place the raw PPAC files under `data/external/ppac/` and run `python preprocess_external_data.py`."
+        )
+    else:
+        consumption_tab, lpg_tab, state_tab = st.tabs(
+            ["Consumption trends", "LPG fundamentals", "State analysis"]
+        )
+
+        # ---------------------------------------------------------------------
+        # TAB 1: Consumption trends
+        # ---------------------------------------------------------------------
+        with consumption_tab:
+            section(
+                "01 / CONSUMPTION",
+                "Product consumption over time",
+                "Use the annual Ready Reckoner series for long-run coverage and the monthly CSV for higher-frequency detail. Their units and reporting periods are not combined.",
+            )
+            annual_left, annual_right = st.columns([1.0, 1.0], gap="large")
+            with annual_left:
+                st.markdown("**Annual product consumption · Ready Reckoner Table 6.1**")
+                if not ppac_annual.empty:
+                    annual_view = ppac_annual.copy()
+                    annual_view["Consumption"] = pd.to_numeric(annual_view["Consumption"], errors="coerce")
+                    annual_view = annual_view.dropna(subset=["FinancialYear", "Product", "Consumption"])
+                    annual_products = sorted(annual_view["Product"].unique().tolist())
+                    default_annual = annual_products.index("HSD") if "HSD" in annual_products else 0
+                    annual_product = st.selectbox(
+                        "Annual product",
+                        annual_products,
+                        index=default_annual,
+                        key="domestic_annual_product",
+                    )
+                    annual_history = annual_view[annual_view["Product"] == annual_product].copy()
+                    annual_history["FYStart"] = pd.to_numeric(annual_history["FinancialYear"].str[:4], errors="coerce")
+                    annual_history = annual_history.sort_values("FYStart")
+                    latest_annual = annual_history.iloc[-1]
+                    previous_annual = annual_history.iloc[-2] if len(annual_history) > 1 else None
+                    annual_yoy = np.nan
+                    if previous_annual is not None and previous_annual["Consumption"] != 0:
+                        annual_yoy = (latest_annual["Consumption"] / previous_annual["Consumption"] - 1) * 100
+                    a1, a2 = st.columns(2)
+                    a1.metric(
+                        "LATEST FINANCIAL YEAR",
+                        f"{latest_annual['Consumption']:,.2f} MMT",
+                        str(latest_annual["FinancialYear"]),
+                    )
+                    a2.metric(
+                        "YEAR-ON-YEAR CHANGE",
+                        f"{annual_yoy:+.1f}%" if pd.notna(annual_yoy) else "—",
+                        "Compared with the preceding financial year",
+                    )
+                    annual_fig = px.line(
+                        annual_history,
+                        x="FinancialYear",
+                        y="Consumption",
+                        markers=True,
+                        labels={"FinancialYear": "Financial year", "Consumption": "Consumption (MMT)"},
+                        color_discrete_sequence=["#5B8DEF"],
+                    )
+                    annual_fig.update_layout(xaxis_title="", yaxis_title="Million metric tonnes", margin=dict(l=10, r=12, t=24, b=10))
+                    render_chart(annual_fig, "domestic_annual_consumption_trend", 330, legend=False)
+                    st.caption("Source: PPAC Ready Reckoner, Table 6.1. Annual consumption is reported in MMT.")
+                else:
+                    st.info("Annual PPAC consumption file is unavailable. Run the preprocessing script to generate it.")
+
+            with annual_right:
+                st.markdown("**Monthly product consumption · PPAC monthly CSV**")
+                if not ppac_monthly.empty:
+                    monthly_view = ppac_monthly.copy()
+                    monthly_view["Date"] = pd.to_datetime(monthly_view["Date"], errors="coerce")
+                    monthly_view["Quantity"] = pd.to_numeric(monthly_view["Quantity"], errors="coerce")
+                    monthly_view = monthly_view.dropna(subset=["Date", "Quantity", "Product"])
+                    monthly_products = sorted(monthly_view["Product"].unique().tolist())
+                    default_monthly = monthly_products.index("HSD") if "HSD" in monthly_products else 0
+                    monthly_product = st.selectbox(
+                        "Monthly product",
+                        monthly_products,
+                        index=default_monthly,
+                        key="domestic_monthly_product",
+                    )
+                    monthly_history = monthly_view[monthly_view["Product"] == monthly_product].sort_values("Date").copy()
+                    latest_monthly = monthly_history.iloc[-1]
+                    prior_month = monthly_history[monthly_history["Date"] == latest_monthly["Date"] - pd.DateOffset(months=1)]
+                    prior_year_month = monthly_history[monthly_history["Date"] == latest_monthly["Date"] - pd.DateOffset(years=1)]
+                    mom = np.nan
+                    yoy = np.nan
+                    if not prior_month.empty and float(prior_month.iloc[-1]["Quantity"]) != 0:
+                        mom = (latest_monthly["Quantity"] / prior_month.iloc[-1]["Quantity"] - 1) * 100
+                    if not prior_year_month.empty and float(prior_year_month.iloc[-1]["Quantity"]) != 0:
+                        yoy = (latest_monthly["Quantity"] / prior_year_month.iloc[-1]["Quantity"] - 1) * 100
+                    m1, m2 = st.columns(2)
+                    m1.metric(
+                        "LATEST MONTH",
+                        f"{latest_monthly['Quantity']:,.1f} TMT",
+                        latest_monthly["Date"].strftime("%b %Y"),
+                    )
+                    m2.metric(
+                        "YEAR-ON-YEAR CHANGE",
+                        f"{yoy:+.1f}%" if pd.notna(yoy) else "—",
+                        "Same month in prior year; only if present",
+                    )
+                    monthly_fig = px.line(
+                        monthly_history,
+                        x="Date",
+                        y="Quantity",
+                        markers=True,
+                        labels={"Date": "Month", "Quantity": "Consumption (TMT)"},
+                        color_discrete_sequence=["#62C6B8"],
+                    )
+                    monthly_fig.update_layout(xaxis_title="", yaxis_title="Thousand metric tonnes", margin=dict(l=10, r=12, t=24, b=10))
+                    render_chart(monthly_fig, "domestic_monthly_consumption_trend", 330, legend=False)
+                    st.caption(
+                        f"Source: PPAC monthly product-consumption CSV · {monthly_product} · "
+                        f"{monthly_history['Date'].min():%b %Y} to {monthly_history['Date'].max():%b %Y}. "
+                        "The uploaded monthly source has a shorter coverage window than the annual table."
+                    )
+                else:
+                    st.info("Monthly PPAC consumption file is unavailable. Run the preprocessing script to generate it.")
+
+        # ---------------------------------------------------------------------
+        # TAB 2: LPG marketing and supply context
+        # ---------------------------------------------------------------------
+        with lpg_tab:
+            section(
+                "02 / LPG FUNDAMENTALS",
+                "Production, consumption and imports",
+                "PPAC Table 7.1 reports LPG production, consumption, marketing and imports in TMT. The reported import-dependency percentage is kept as a separate source metric.",
+            )
+            if ppac_lpg.empty:
+                st.info("PPAC LPG marketing data is unavailable. Run the updated preprocessing script to extract Table 7.1.")
+            else:
+                lpg_view = ppac_lpg.copy()
+                lpg_view["Value"] = pd.to_numeric(lpg_view["Value"], errors="coerce")
+                lpg_view = lpg_view.dropna(subset=["FinancialYear", "Metric", "Value"])
+                financial_years = sorted(lpg_view["FinancialYear"].unique().tolist())
+                selected_lpg_fy = st.selectbox(
+                    "Financial year",
+                    financial_years,
+                    index=len(financial_years) - 1,
+                    key="domestic_lpg_financial_year",
+                )
+                year_lpg = lpg_view[lpg_view["FinancialYear"] == selected_lpg_fy]
+
+                def lpg_value(metric_name):
+                    match = year_lpg[year_lpg["Metric"].str.casefold() == metric_name.casefold()]
+                    return float(match.iloc[0]["Value"]) if not match.empty else np.nan
+
+                lpg_production = lpg_value("LPG production")
+                lpg_consumption = lpg_value("LPG consumption")
+                lpg_imports = lpg_value("Imports")
+                dependency = lpg_value("Import dependency percentage of LPG^")
+                lpg_kpis = st.columns(4, gap="medium")
+                lpg_kpis[0].metric("LPG PRODUCTION", f"{lpg_production:,.0f} TMT" if pd.notna(lpg_production) else "—")
+                lpg_kpis[1].metric("LPG CONSUMPTION", f"{lpg_consumption:,.0f} TMT" if pd.notna(lpg_consumption) else "—")
+                lpg_kpis[2].metric("REPORTED IMPORTS", f"{lpg_imports:,.0f} TMT" if pd.notna(lpg_imports) else "—")
+                lpg_kpis[3].metric("IMPORT DEPENDENCY", f"{dependency * 100:,.1f}%" if pd.notna(dependency) else "—", "PPAC reported fraction")
+
+                comparable_metrics = ["LPG production", "LPG consumption", "Imports", "PSU sales"]
+                lpg_trend = lpg_view[lpg_view["Metric"].isin(comparable_metrics)].copy()
+                lpg_trend["Metric"] = pd.Categorical(lpg_trend["Metric"], categories=comparable_metrics, ordered=True)
+                lpg_trend = lpg_trend.sort_values(["FinancialYear", "Metric"])
+                trend_fig = px.line(
+                    lpg_trend,
+                    x="FinancialYear",
+                    y="Value",
+                    color="Metric",
+                    markers=True,
+                    labels={"FinancialYear": "Financial year", "Value": "Quantity (TMT)", "Metric": "LPG metric"},
+                    color_discrete_sequence=["#5B8DEF", "#62C6B8", "#F2B84B", "#B69CFF"],
+                )
+                trend_fig.update_layout(xaxis_title="", yaxis_title="Thousand metric tonnes", margin=dict(l=10, r=12, t=24, b=10), legend_title_text="")
+                render_chart(trend_fig, "domestic_lpg_supply_demand_trend", 380, legend=True)
+
+                dependency_history = lpg_view[lpg_view["Metric"].str.casefold() == "import dependency percentage of lpg^"].sort_values("FinancialYear").copy()
+                if not dependency_history.empty:
+                    dependency_history["Dependency (%)"] = dependency_history["Value"] * 100
+                    dependency_fig = px.bar(
+                        dependency_history,
+                        x="FinancialYear",
+                        y="Dependency (%)",
+                        labels={"FinancialYear": "Financial year", "Dependency (%)": "Reported import dependency (%)"},
+                        color_discrete_sequence=["#F2B84B"],
+                    )
+                    dependency_fig.update_layout(xaxis_title="", yaxis_title="Percent", margin=dict(l=10, r=12, t=24, b=10))
+                    render_chart(dependency_fig, "domestic_lpg_import_dependency", 280, legend=False)
+                with st.expander("LPG metric definitions and caveats", expanded=False):
+                    st.markdown(
+                        "- **Production, consumption, imports and PSU sales:** values as reported in PPAC Table 7.1, in thousand metric tonnes (TMT).\n"
+                        "- **Import dependency:** the source value is a fraction; the chart displays it as a percentage.\n"
+                        "- Production minus consumption is not presented as an import requirement. Stock changes, exports and other supply-chain components are outside this simplified view.\n"
+                        "- These are descriptive source indicators, not a full national energy-balance calculation."
+                    )
+
+        # ---------------------------------------------------------------------
+        # TAB 3: State/UT analysis
+        # ---------------------------------------------------------------------
+        with state_tab:
+            section(
+                "03 / STATE & UT ANALYSIS",
+                "Where are petroleum-product sales concentrated?",
+                "Compare state-wise total POL sales over time using Table 6.4A and product-level state sales for FY 2025-26 using Tables 6.3A and 6.3B.",
+            )
+            if ppac_state_annual.empty and ppac_state_products.empty:
+                st.info("State-wise PPAC files are unavailable. Run the updated preprocessing script to extract Tables 6.3A, 6.3B and 6.4A.")
+            else:
+                state_left, state_right = st.columns([1, 1], gap="large")
+                with state_left:
+                    if not ppac_state_annual.empty:
+                        state_annual_view = ppac_state_annual.copy()
+                        state_annual_view["Sales_TMT"] = pd.to_numeric(state_annual_view["Sales_TMT"], errors="coerce")
+                        state_annual_view = state_annual_view.dropna(subset=["FinancialYear", "State", "Sales_TMT"])
+                        state_years = sorted(state_annual_view["FinancialYear"].unique().tolist())
+                        selected_state_fy = st.selectbox(
+                            "State ranking financial year",
+                            state_years,
+                            index=len(state_years) - 1,
+                            key="domestic_state_ranking_fy",
+                        )
+                        selected_state_year = state_annual_view[state_annual_view["FinancialYear"] == selected_state_fy]
+                        top_states = selected_state_year.sort_values("Sales_TMT", ascending=False).head(15)
+                        ranking_fig = px.bar(
+                            top_states.sort_values("Sales_TMT"),
+                            x="Sales_TMT",
+                            y="State",
+                            orientation="h",
+                            labels={"Sales_TMT": "Total POL sales (TMT)", "State": "State / UT"},
+                            color_discrete_sequence=["#5B8DEF"],
+                        )
+                        ranking_fig.update_layout(xaxis_title="Thousand metric tonnes", yaxis_title="", margin=dict(l=10, r=12, t=24, b=10))
+                        render_chart(ranking_fig, "domestic_state_sales_ranking", 460, legend=False)
+                        st.caption("Source: PPAC Ready Reckoner Table 6.4A. The source footnote says domestic sales figures include private imports and SEZ sales data.")
+                    else:
+                        st.info("State annual sales history is unavailable.")
+
+                with state_right:
+                    if not ppac_state_annual.empty:
+                        state_options = sorted(state_annual_view["State"].unique().tolist())
+                        preferred_state = "Uttar Pradesh" if "Uttar Pradesh" in state_options else state_options[0]
+                        selected_state = st.selectbox(
+                            "State / UT historical trend",
+                            state_options,
+                            index=state_options.index(preferred_state),
+                            key="domestic_selected_state",
+                        )
+                        state_history = state_annual_view[state_annual_view["State"] == selected_state].copy()
+                        state_history["FYStart"] = pd.to_numeric(state_history["FinancialYear"].str[:4], errors="coerce")
+                        state_history = state_history.sort_values("FYStart")
+                        state_trend_fig = px.line(
+                            state_history,
+                            x="FinancialYear",
+                            y="Sales_TMT",
+                            markers=True,
+                            labels={"FinancialYear": "Financial year", "Sales_TMT": "Total POL sales (TMT)"},
+                            color_discrete_sequence=["#62C6B8"],
+                        )
+                        state_trend_fig.update_layout(xaxis_title="", yaxis_title="Thousand metric tonnes", margin=dict(l=10, r=12, t=24, b=10))
+                        render_chart(state_trend_fig, "domestic_state_historical_trend", 330, legend=False)
+                    else:
+                        selected_state = None
+                        state_options = []
+
+                if not ppac_state_products.empty:
+                    product_view = ppac_state_products.copy()
+                    product_view["Sales_TMT"] = pd.to_numeric(product_view["Sales_TMT"], errors="coerce")
+                    product_view["PerCapitaSales_Kg"] = pd.to_numeric(product_view["PerCapitaSales_Kg"], errors="coerce")
+                    state_products = sorted(product_view.loc[product_view["Product"] != "Total all POL products", "Product"].dropna().unique().tolist())
+                    if state_products:
+                        selected_state_product = st.selectbox(
+                            "Product for state comparison · FY 2025-26",
+                            state_products,
+                            index=state_products.index("HSD") if "HSD" in state_products else 0,
+                            key="domestic_state_product",
+                        )
+                        product_ranking = product_view[product_view["Product"] == selected_state_product].sort_values("Sales_TMT", ascending=False).head(15)
+                        product_fig = px.bar(
+                            product_ranking.sort_values("Sales_TMT"),
+                            x="Sales_TMT",
+                            y="State",
+                            orientation="h",
+                            labels={"Sales_TMT": f"{selected_state_product} sales (TMT)", "State": "State / UT"},
+                            color_discrete_sequence=["#F2B84B"],
+                        )
+                        product_fig.update_layout(xaxis_title="Thousand metric tonnes", yaxis_title="", margin=dict(l=10, r=12, t=24, b=10))
+                        render_chart(product_fig, "domestic_state_product_ranking", 410, legend=False)
+                        if selected_state is not None:
+                            state_product_mix = product_view[
+                                (product_view["State"] == selected_state)
+                                & (product_view["Product"] != "Total all POL products")
+                            ].sort_values("Sales_TMT", ascending=False)
+                            if not state_product_mix.empty:
+                                st.markdown(f"**Reported product sales mix · {safe(selected_state)} · FY 2025-26**")
+                                mix_fig = px.bar(
+                                    state_product_mix,
+                                    x="Product",
+                                    y="Sales_TMT",
+                                    labels={"Sales_TMT": "Sales (TMT)", "Product": "Product"},
+                                    color_discrete_sequence=["#8FB5FF"],
+                                )
+                                mix_fig.update_layout(xaxis_title="", yaxis_title="Thousand metric tonnes", margin=dict(l=10, r=10, t=20, b=10))
+                                render_chart(mix_fig, "domestic_state_product_mix", 300, legend=False)
+
+                with st.expander("State data notes", expanded=False):
+                    st.markdown(
+                        "- **Tables 6.3A and 6.3B:** state/UT product-level sales for FY 2025-26, reported in TMT. Per-capita columns are retained from the source where available.\n"
+                        "- **Table 6.4A:** state/UT annual total petroleum-product sales from FY 2018-19 to FY 2025-26, in TMT.\n"
+                        "- Region headings, regional subtotal rows and the All India Total are excluded from state rankings to prevent double-counting.\n"
+                        "- The Table 6.4A source note says domestic sales include private imports and SEZ sales data. These data are sales, not a direct measure of household use or total domestic production."
                     )
 
 

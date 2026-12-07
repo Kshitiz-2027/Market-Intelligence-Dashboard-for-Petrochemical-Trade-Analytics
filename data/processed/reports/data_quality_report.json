@@ -1,0 +1,94 @@
+{
+  "source_files": {
+    "ppac_ready_reckoner": "1786340011_Indias_Oil_Gas_Ready_Reckoner.xlsx",
+    "ppac_monthly_csv": "productconsumption.csv",
+    "world_bank_monthly_workbook": "CMO-Historical-Data-Monthly.xlsx"
+  },
+  "ppac_monthly": {
+    "rows": 492,
+    "date_start": "2020-04-01",
+    "date_end": "2023-08-01",
+    "products": [
+      "ATF",
+      "Bitumen",
+      "FO & LSHS",
+      "HSD",
+      "LDO",
+      "LPG",
+      "Lubricants & Greases",
+      "MS",
+      "Naphtha",
+      "Others",
+      "Petroleum coke",
+      "SKO"
+    ],
+    "duplicate_date_product_keys": 0,
+    "missing_quantity": 0,
+    "unit": "000 metric tonnes"
+  },
+  "ppac_annual": {
+    "rows": 168,
+    "financial_years": [
+      "2014-15",
+      "2015-16",
+      "2016-17",
+      "2017-18",
+      "2018-19",
+      "2019-20",
+      "2020-21",
+      "2021-22",
+      "2022-23",
+      "2023-24",
+      "2024-25",
+      "2025-26"
+    ],
+    "products": [
+      "ATF",
+      "All India",
+      "Bitumen",
+      "FO/LSHS",
+      "Growth (%)",
+      "HSD",
+      "LDO",
+      "LPG",
+      "Lubes",
+      "MS",
+      "Naphtha",
+      "Others*",
+      "Petcoke",
+      "SKO"
+    ],
+    "duplicate_financial_year_product_keys": 0,
+    "missing_consumption": 0,
+    "unit": "million metric tonnes",
+    "source_sheet": "6.1"
+  },
+  "world_bank_monthly_prices": {
+    "rows": 50587,
+    "date_start": "1960-01-01",
+    "date_end": "2026-11-01",
+    "commodity_series": 71,
+    "duplicate_date_commodity_keys": 0,
+    "missing_price_cells_omitted_from_long_table": true,
+    "units_preserved": [
+      "($/bbl)",
+      "($/cubic meter)",
+      "($/dmtu)",
+      "($/kg)",
+      "($/mmbtu)",
+      "($/mt)",
+      "($/troy oz)",
+      "(2010=100)",
+      "(cents/sheet)"
+    ]
+  },
+  "validation_status": "passed",
+  "interpretation_notes": [
+    "PPAC monthly CSV and PPAC annual Ready Reckoner table are retained as separate frequencies.",
+    "PPAC monthly quantities are in thousand metric tonnes; annual table 6.1 quantities are in million metric tonnes.",
+    "World Bank series are nominal USD price series or indices; the original unit label is retained per commodity.",
+    "World Bank ellipsis and blank cells are treated as missing observations and omitted from the long-format output, never converted to zero.",
+    "No interpolation, currency conversion, annual-to-monthly disaggregation, or causal inference is performed.",
+    "World Bank latest observation in this uploaded workbook is November 2026."
+  ]
+}
