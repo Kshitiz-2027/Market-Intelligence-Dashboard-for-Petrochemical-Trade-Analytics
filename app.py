@@ -1122,6 +1122,50 @@ def named_rows(frame):
     return frame[~frame["CountryKey"].isin(EXCLUDED_MARKETS)].copy()
 
 
+def build_yoy_movers(current_frame, prior_frame, entity_column):
+    """Build comparable YoY movements for entities present in both periods.
+
+    Entities missing from either period are excluded rather than being treated
+    as zero, because an absent record is not proof of zero trade.
+    """
+    columns = [
+        entity_column,
+        "Current value (US$ M)",
+        "Prior value (US$ M)",
+        "Change (US$ M)",
+        "YoY change (%)",
+    ]
+    if current_frame.empty or prior_frame.empty:
+        return pd.DataFrame(columns=columns)
+
+    current_values = (
+        current_frame.groupby(entity_column, dropna=True)["Value_USD_Mn"]
+        .sum()
+        .rename("Current value (US$ M)")
+    )
+    prior_values = (
+        prior_frame.groupby(entity_column, dropna=True)["Value_USD_Mn"]
+        .sum()
+        .rename("Prior value (US$ M)")
+    )
+    # Inner join deliberately compares only entities observed in both periods.
+    comparison = pd.concat([current_values, prior_values], axis=1, join="inner").reset_index()
+    if comparison.empty:
+        return pd.DataFrame(columns=columns)
+
+    comparison["Change (US$ M)"] = (
+        comparison["Current value (US$ M)"] - comparison["Prior value (US$ M)"]
+    )
+    comparison["YoY change (%)"] = np.where(
+        comparison["Prior value (US$ M)"] > 0,
+        (comparison["Change (US$ M)"] / comparison["Prior value (US$ M)"]) * 100,
+        np.nan,
+    )
+    return comparison[columns].sort_values(
+        "Change (US$ M)", ascending=False
+    ).reset_index(drop=True)
+
+
 @st.cache_data(show_spinner=False, max_entries=24)
 def detect_monthly_anomalies(
     monthly_frame,
@@ -1824,6 +1868,7 @@ workspace_page_for_header = st.session_state.get("petrotrade_active_page", "Over
 FEATURE_GUIDES = {
     "Overview": [
         ("Headline KPIs", "Summarises the selected-period recorded trade value, year-on-year movement, leading commodity share and number of named partner markets."),
+        ("Automated market insights", "Generates rule-based observations about the largest comparable commodity gains and declines, partner-market momentum and current-period concentration using the applied filters."),
         ("Monthly trend", "Plots monthly recorded values for the selected year against the same months in the previous year, helping you spot changes over time."),
         ("Executive readout", "Highlights the largest commodity, leading named partner and strongest month in the applied selection. These are descriptive signals, not forecasts."),
         ("Historical context", "Places the selected period alongside earlier years so you can see how the current level compares with the available history."),
@@ -2333,6 +2378,140 @@ if page == "Overview":
         insight_card("02", "Largest named partner", f"{top_partner['DisplayCountry']} is the largest named market at {fmt_money_mn(top_partner['Value_USD_Mn'])}. The top five markets represent {top5_share:.1f}% of named-market value." if top_partner is not None else "No named markets are available for this selection.")
     with i3:
         insight_card("03", "Monthly high", f"{peak['Month']} is the strongest month in {selected_year} at {fmt_money_mn(peak['Value_USD_Mn'])}. This is a descriptive peak, not a forecast." if peak is not None else "No monthly peak is available.")
+
+    # -------------------------------------------------------------------------
+    # COMMIT 28: RULE-BASED AUTOMATED MARKET INSIGHTS
+    # -------------------------------------------------------------------------
+    st.write("")
+    section(
+        "AUTOMATED MARKET INSIGHTS",
+        "What changed, and where should you look closer?",
+        "Evidence-based observations generated from the currently applied filters. The comparison uses the same selected months in the prior year and does not infer causes.",
+    )
+    st.caption(
+        f"Analysis scope: {period_label} versus the same months in {prior_year}. "
+        "Only commodities and named markets present in both periods are ranked. Missing records are not assumed to represent zero trade."
+    )
+
+    commodity_movers = build_yoy_movers(current, prior, "Commodity")
+    partner_movers = build_yoy_movers(named_rows(current), named_rows(prior), "DisplayCountry")
+
+    top_commodity_gain = (
+        commodity_movers[commodity_movers["Change (US$ M)"] > 0]
+        .sort_values("Change (US$ M)", ascending=False).head(1)
+    ) if not commodity_movers.empty else pd.DataFrame()
+    top_commodity_decline = (
+        commodity_movers[commodity_movers["Change (US$ M)"] < 0]
+        .sort_values("Change (US$ M)", ascending=True).head(1)
+    ) if not commodity_movers.empty else pd.DataFrame()
+    top_partner_growth = (
+        partner_movers.dropna(subset=["YoY change (%)"])
+        .sort_values("YoY change (%)", ascending=False).head(1)
+    ) if not partner_movers.empty else pd.DataFrame()
+
+    auto_cols = st.columns(3, gap="medium")
+    with auto_cols[0]:
+        if not top_commodity_gain.empty:
+            row = top_commodity_gain.iloc[0]
+            insight_card(
+                "A1", "Largest commodity gain",
+                f"{row['Commodity']} added {fmt_money_mn(row['Change (US$ M)'])} versus the comparable period, moving from {fmt_money_mn(row['Prior value (US$ M)'])} to {fmt_money_mn(row['Current value (US$ M)'])}."
+            )
+        else:
+            insight_card("A1", "Largest commodity gain", "No positive commodity movement can be ranked from entities present in both comparison periods.")
+    with auto_cols[1]:
+        if not top_commodity_decline.empty:
+            row = top_commodity_decline.iloc[0]
+            insight_card(
+                "A2", "Largest commodity decline",
+                f"{row['Commodity']} declined by {fmt_money_mn(abs(row['Change (US$ M)']))} versus the comparable period."
+            )
+        else:
+            insight_card("A2", "Largest commodity decline", "No negative commodity movement was found among comparable entities.")
+    with auto_cols[2]:
+        if not top_partner_growth.empty:
+            row = top_partner_growth.iloc[0]
+            insight_card(
+                "A3", "Fastest-growing named market",
+                f"{row['DisplayCountry']} recorded {row['YoY change (%)']:+.1f}% growth, an absolute change of {fmt_money_mn(row['Change (US$ M)'])}. Check the absolute movement alongside the percentage."
+            )
+        else:
+            insight_card("A3", "Fastest-growing named market", "No named market with a positive prior-period baseline is available for a growth-rate comparison.")
+
+    if prior.empty:
+        st.info(
+            f"No comparable trade records are available for {prior_year} in the selected scope. "
+            "Automated year-on-year movement insights will appear when both periods contain records."
+        )
+    else:
+        left_movers, right_movers = st.columns(2, gap="large")
+
+        def _top_and_bottom(frame):
+            if frame.empty:
+                return frame.copy()
+            positive = frame[frame["Change (US$ M)"] > 0].nlargest(5, "Change (US$ M)")
+            negative = frame[frame["Change (US$ M)"] < 0].nsmallest(5, "Change (US$ M)")
+            return pd.concat([positive, negative], ignore_index=True).drop_duplicates().sort_values(
+                "Change (US$ M)", ascending=False
+            )
+
+        commodity_detail = _top_and_bottom(commodity_movers)
+        partner_detail = _top_and_bottom(partner_movers)
+        with left_movers:
+            st.markdown("**Commodity movement drivers**")
+            if commodity_detail.empty:
+                st.info("No commodities have records in both comparison periods.")
+            else:
+                st.dataframe(
+                    commodity_detail,
+                    use_container_width=True,
+                    hide_index=True,
+                    height=compact_height(len(commodity_detail), max_height=340),
+                    column_config={
+                        "Current value (US$ M)": st.column_config.NumberColumn(format="$%.2fM"),
+                        "Prior value (US$ M)": st.column_config.NumberColumn(format="$%.2fM"),
+                        "Change (US$ M)": st.column_config.NumberColumn(format="$%.2fM"),
+                        "YoY change (%)": st.column_config.NumberColumn(format="%.1f%%"),
+                    },
+                )
+        with right_movers:
+            st.markdown("**Named partner-market movement drivers**")
+            if partner_detail.empty:
+                st.info("No named partner markets have records in both comparison periods.")
+            else:
+                st.dataframe(
+                    partner_detail,
+                    use_container_width=True,
+                    hide_index=True,
+                    height=compact_height(len(partner_detail), max_height=340),
+                    column_config={
+                        "Current value (US$ M)": st.column_config.NumberColumn(format="$%.2fM"),
+                        "Prior value (US$ M)": st.column_config.NumberColumn(format="$%.2fM"),
+                        "Change (US$ M)": st.column_config.NumberColumn(format="$%.2fM"),
+                        "YoY change (%)": st.column_config.NumberColumn(format="%.1f%%"),
+                    },
+                )
+
+        export_parts = []
+        if not commodity_movers.empty:
+            export_parts.append(commodity_movers.assign(Dimension="Commodity").rename(columns={"Commodity": "Entity"}))
+        if not partner_movers.empty:
+            export_parts.append(partner_movers.assign(Dimension="Partner market").rename(columns={"DisplayCountry": "Entity"}))
+        if export_parts:
+            insight_export = pd.concat(export_parts, ignore_index=True)
+            insight_export = insight_export[["Dimension", "Entity", "Current value (US$ M)", "Prior value (US$ M)", "Change (US$ M)", "YoY change (%)"]]
+            st.download_button(
+                "Download market insight evidence · CSV",
+                data=insight_export.to_csv(index=False).encode("utf-8-sig"),
+                file_name=f"petrotrade_market_insights_{selected_year}.csv",
+                mime="text/csv",
+                key="commit28_market_insight_export",
+            )
+
+    st.caption(
+        "These insights are rule-based summaries of recorded DGCIS values, not AI-generated explanations. "
+        "Large percentage changes can occur from small baselines; use absolute value changes and source coverage when interpreting them."
+    )
 
     st.write("")
     section("01 / TIME SERIES", "Is recorded value moving up or down?", "Monthly values compare the selected year with the same months in the preceding year.")
