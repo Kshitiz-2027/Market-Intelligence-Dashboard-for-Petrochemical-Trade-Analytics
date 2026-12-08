@@ -836,7 +836,7 @@ def read_local_source(file_path: str, modified_ns: int, file_size: int) -> bytes
     return Path(file_path).read_bytes()
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner="Loading processed external data...")
 def load_external_csv(file_path: str, modified_ns: int, file_size: int) -> pd.DataFrame:
     """Load a processed external CSV, caching by its file version."""
     return pd.read_csv(file_path, low_memory=False)
@@ -856,7 +856,35 @@ def load_external_dataset(path: Path, label: str) -> pd.DataFrame:
         return pd.DataFrame()
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner="Preparing monthly benchmark series...", max_entries=8)
+def load_prepared_price_csv(file_path: str, modified_ns: int, file_size: int) -> pd.DataFrame:
+    """Load and normalize the World Bank long-format prices once per file version."""
+    frame = pd.read_csv(file_path, low_memory=False)
+    required = {"Date", "Commodity", "Price", "Unit"}
+    missing = required.difference(frame.columns)
+    if missing:
+        raise ValueError("World Bank price file is missing columns: " + ", ".join(sorted(missing)))
+    frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce")
+    frame["Price"] = pd.to_numeric(frame["Price"], errors="coerce")
+    frame = frame.dropna(subset=["Date", "Price", "Commodity"]).copy()
+    return frame.sort_values(["Commodity", "Date"], kind="stable").reset_index(drop=True)
+
+
+def load_prepared_price_dataset(path: Path, label: str) -> pd.DataFrame:
+    """Cached price-file loader with the same optional-file behaviour as other sources."""
+    if not path.exists():
+        st.warning(f"{label} is not available at `{path.relative_to(PROJECT_DIR)}`. "
+                   "Run `python preprocess_external_data.py` after confirming the raw files are in `data/external/`.")
+        return pd.DataFrame()
+    try:
+        stat = path.stat()
+        return load_prepared_price_csv(str(path), stat.st_mtime_ns, stat.st_size)
+    except Exception as exc:
+        st.error(f"Could not load {label}: {exc}")
+        return pd.DataFrame()
+
+
+@st.cache_data(show_spinner="Preparing DGCIS monthly trade records...")
 def parse_trade_csv(file_bytes: bytes, flow_label: str) -> pd.DataFrame:
     """Parse a DGCIS-style wide monthly CSV to a long monthly table."""
     raw = pd.read_csv(BytesIO(file_bytes), low_memory=False)
@@ -921,7 +949,7 @@ def parse_trade_csv(file_bytes: bytes, flow_label: str) -> pd.DataFrame:
     return long_df.sort_values("Date").reset_index(drop=True)
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner="Combining the selected DGCIS trade files...")
 def assemble_trade_data(primary_bytes, primary_flow, imports_bytes=None, exports_bytes=None):
     """Build and cache the combined trade table from the supplied CSV bytes."""
     frames = []
@@ -1067,8 +1095,10 @@ def style_fig(fig, height=360, legend=True):
 
 
 def render_chart(fig, key, height=360, legend=True):
+    styled_figure = style_fig(fig, height=height, legend=legend)
+    styled_figure.update_layout(uirevision=key)
     st.plotly_chart(
-        style_fig(fig, height=height, legend=legend),
+        styled_figure,
         use_container_width=True,
         key=key,
         config={
@@ -1122,6 +1152,7 @@ def named_rows(frame):
     return frame[~frame["CountryKey"].isin(EXCLUDED_MARKETS)].copy()
 
 
+@st.cache_data(show_spinner=False, max_entries=32)
 def build_yoy_movers(current_frame, prior_frame, entity_column):
     """Build comparable YoY movements for entities present in both periods.
 
@@ -1267,6 +1298,7 @@ def detect_monthly_anomalies(
 
 
 # COMMIT 19: TRADE VALUE CONTRIBUTION ANALYSIS
+@st.cache_data(show_spinner=False, max_entries=32)
 def build_contribution_summary(current_frame, prior_frame, group_column):
     """Compare current and prior values by a contributor dimension.
 
@@ -1308,6 +1340,7 @@ def build_contribution_summary(current_frame, prior_frame, group_column):
     return summary.sort_values("Change (US$ M)", ascending=False).reset_index(drop=True)
 
 
+@st.cache_data(show_spinner=False, max_entries=24)
 def build_quarterly_summary(frame, selected_months):
     """Aggregate selected monthly records into quarterly values by year.
 
@@ -1363,6 +1396,7 @@ def select_months_for_flows(df, selected_year):
     return sorted(common if common else set.union(*flow_month_sets))
 
 
+@st.cache_data(show_spinner=False, max_entries=24)
 def build_commodity_ledger(current_data, prior_data, commodity_names, available_flows):
     rows = []
     has_imports = "Imports" in available_flows
@@ -2064,12 +2098,78 @@ if data.empty:
     st.error("No valid trade records were found in the selected CSV files.")
     st.stop()
 
-# Lightweight dataset diagnostics, calculated once after cached data assembly.
-dataset_memory_mb = data.memory_usage(index=True, deep=True).sum() / (1024 ** 2)
-dataset_row_count = len(data)
-dataset_column_count = len(data.columns)
+# Cache compact metadata in the user's session. Navigation between pages should not
+# repeatedly scan the complete parsed trade table for the same dropdown options.
+_source_digest = hashlib.sha256()
+for _label, _payload in (("primary", base_bytes), ("imports", import_bytes), ("exports", export_bytes), ("flow", base_flow.encode("utf-8"))):
+    _source_digest.update(_label.encode("utf-8"))
+    if _payload is not None:
+        _source_digest.update(str(len(_payload)).encode("ascii"))
+        _source_digest.update(_payload)
+trade_metadata_signature = _source_digest.hexdigest()
 
-# Render diagnostics only after the source data has been loaded and validated.
+if st.session_state.get("_trade_metadata_signature") != trade_metadata_signature:
+    _months_by_year = data.groupby("Year", sort=True)["MonthNum"].agg(
+        lambda values: tuple(sorted(values.unique().tolist()))
+    ).to_dict()
+    _months_by_flow_year = {}
+    for (_year, _flow), _group in data.groupby(["Year", "Trade Flow"], sort=True):
+        _months_by_flow_year.setdefault(int(_year), {})[str(_flow)] = tuple(
+            sorted(_group["MonthNum"].dropna().astype(int).unique().tolist())
+        )
+    _hs_code_by_commodity = (
+        data.drop_duplicates("Commodity").set_index("Commodity")["HS Code"].astype(int).to_dict()
+    )
+    _commodity_options = sorted(
+        data["Commodity"].dropna().unique().tolist(),
+        key=lambda name: next((code for code, info in COMMODITY_INFO.items() if info["commodity"] == name), 999),
+    )
+    _category_options = sorted(data["Commodity Category"].dropna().unique().tolist())
+    _category_commodities = {
+        str(category): tuple(sorted(
+            group["Commodity"].dropna().unique().tolist(),
+            key=lambda name: _hs_code_by_commodity.get(name, 999),
+        ))
+        for category, group in data.groupby("Commodity Category", sort=True)
+    }
+    _named_country_values = data.loc[
+        ~data["CountryKey"].isin(EXCLUDED_MARKETS), "DisplayCountry"
+    ].dropna().unique().tolist()
+    _market_options = sorted(_named_country_values)
+    _available_flows = sorted(data["Trade Flow"].dropna().unique().tolist())
+    _dataset_memory_mb = data.memory_usage(index=True, deep=True).sum() / (1024 ** 2)
+    st.session_state["_trade_metadata_cache"] = {
+        "years": sorted(data["Year"].unique().tolist()),
+        "months_by_year": _months_by_year,
+        "months_by_flow_year": _months_by_flow_year,
+        "hs_code_by_commodity": _hs_code_by_commodity,
+        "commodity_options": _commodity_options,
+        "category_options": _category_options,
+        "category_commodities": _category_commodities,
+        "market_options": _market_options,
+        "available_flows": _available_flows,
+        "dataset_memory_mb": _dataset_memory_mb,
+        "dataset_row_count": len(data),
+        "dataset_column_count": len(data.columns),
+    }
+    st.session_state["_trade_metadata_signature"] = trade_metadata_signature
+
+_trade_meta = st.session_state["_trade_metadata_cache"]
+years = _trade_meta["years"]
+latest_year = max(years)
+months_by_year = _trade_meta["months_by_year"]
+months_by_flow_year = _trade_meta["months_by_flow_year"]
+hs_code_by_commodity = _trade_meta["hs_code_by_commodity"]
+commodity_options = _trade_meta["commodity_options"]
+category_options = _trade_meta["category_options"]
+category_commodities = _trade_meta["category_commodities"]
+market_options = _trade_meta["market_options"]
+available_flows = _trade_meta["available_flows"]
+dataset_memory_mb = _trade_meta["dataset_memory_mb"]
+dataset_row_count = _trade_meta["dataset_row_count"]
+dataset_column_count = _trade_meta["dataset_column_count"]
+
+# Render diagnostics from cached metadata. This is virtually free on navigation reruns.
 with st.expander("Performance diagnostics", expanded=False):
     diag_cols = st.columns(3)
     diag_cols[0].metric("Parsed records", f"{dataset_row_count:,}")
@@ -2077,36 +2177,19 @@ with st.expander("Performance diagnostics", expanded=False):
     diag_cols[2].metric("Approx. DataFrame memory", f"{dataset_memory_mb:,.1f} MB")
     st.caption("This estimates the parsed DataFrame footprint, not total application or browser memory.")
 
-years = sorted(data["Year"].unique().tolist())
-latest_year = max(years)
-
-
-# Small lookups avoid repeatedly scanning the full trade table from widget
-# label callbacks during Streamlit reruns.
-months_by_year = (
-    data.groupby("Year", sort=True)["MonthNum"]
-    .agg(lambda values: tuple(sorted(values.unique().tolist())))
-    .to_dict()
-)
-hs_code_by_commodity = (
-    data.drop_duplicates("Commodity")
-    .set_index("Commodity")["HS Code"]
-    .astype(int)
-    .to_dict()
-)
 
 def year_label(y):
     month_count = len(months_by_year.get(y, ()))
     return f"{y} · YTD ({month_count} months)" if month_count < 12 else str(y)
 
 
-commodity_options = sorted(
-    data["Commodity"].dropna().unique().tolist(),
-    key=lambda c: next((k for k, v in COMMODITY_INFO.items() if v["commodity"] == c), 999),
-)
-category_options = sorted(data["Commodity Category"].dropna().unique().tolist())
-market_options = sorted(named_rows(data)["DisplayCountry"].dropna().unique().tolist())
-available_flows = sorted(data["Trade Flow"].dropna().unique().tolist())
+def select_months_for_cached_year(selected_year):
+    flow_map = months_by_flow_year.get(int(selected_year), {})
+    flow_month_sets = [set(months) for months in flow_map.values() if months]
+    if not flow_month_sets:
+        return []
+    common = set.intersection(*flow_month_sets)
+    return sorted(common if common else set.union(*flow_month_sets))
 # =============================================================================
 # GLOBAL FILTER RESET
 # =============================================================================
@@ -2125,7 +2208,7 @@ def reset_global_filters():
     # Restore all months available in the latest year.
     latest_months = [
         MONTH_ORDER[m - 1]
-        for m in select_months_for_flows(data, latest_year)
+        for m in select_months_for_cached_year(latest_year)
     ]
 
     st.session_state[
@@ -2171,7 +2254,7 @@ with st.form("global_market_filters", border=True):
             format_func=year_label,
             key="workspace_year_main",
         )
-    available_month_nums = select_months_for_flows(data, selected_year)
+    available_month_nums = select_months_for_cached_year(selected_year)
     available_month_labels = [MONTH_ORDER[m - 1] for m in available_month_nums]
     with row_one[1]:
         selected_month_labels = st.multiselect(
@@ -2201,8 +2284,12 @@ with st.form("global_market_filters", border=True):
         )
     # Keep the chapter selector consistent with the selected families.
     family_chapter_options = sorted(
-        data.loc[data["Commodity Category"].isin(selected_categories), "Commodity"].dropna().unique().tolist(),
-        key=lambda name: int(data.loc[data["Commodity"] == name, "HS Code"].iloc[0]),
+        {
+            commodity
+            for category in selected_categories
+            for commodity in category_commodities.get(category, ())
+        },
+        key=lambda name: hs_code_by_commodity.get(name, 999),
     )
     prior_chapter_state = st.session_state.get("workspace_commodities_main", commodity_options)
     if "workspace_commodities_main" in st.session_state:
@@ -2267,16 +2354,32 @@ if not months_present:
     st.error("No months are available for the selected reporting year.")
     st.stop()
 
-# Apply the same months to all flows for fair import/export and YoY comparisons.
-base_filtered = data[
-    data["Commodity"].isin(selected_commodities)
-    & data["Commodity Category"].isin(selected_categories)
-].copy()
-if selected_market != "All partner markets":
-    base_filtered = base_filtered[base_filtered["DisplayCountry"] == selected_market].copy()
-current = base_filtered[(base_filtered["Year"] == selected_year) & base_filtered["MonthNum"].isin(months_present)].copy()
+# Reuse the selected DGCIS filter frames when only workspace navigation changes.
+# The fingerprint includes the source files and every applied global filter.
+_filter_signature = (
+    trade_metadata_signature,
+    tuple(selected_commodities),
+    tuple(selected_categories),
+    selected_market,
+    int(selected_year),
+    tuple(months_present),
+)
+if st.session_state.get("_trade_filter_signature") == _filter_signature:
+    base_filtered, current, prior = st.session_state["_trade_filter_cache"]
+else:
+    # Apply the same months to all flows for fair import/export and YoY comparisons.
+    _base_mask = data["Commodity"].isin(selected_commodities) & data["Commodity Category"].isin(selected_categories)
+    if selected_market != "All partner markets":
+        _base_mask &= data["DisplayCountry"].eq(selected_market)
+    base_filtered = data.loc[_base_mask].copy()
+    prior_year = selected_year - 1
+    _current_mask = base_filtered["Year"].eq(selected_year) & base_filtered["MonthNum"].isin(months_present)
+    _prior_mask = base_filtered["Year"].eq(prior_year) & base_filtered["MonthNum"].isin(months_present)
+    current = base_filtered.loc[_current_mask].copy()
+    prior = base_filtered.loc[_prior_mask].copy()
+    st.session_state["_trade_filter_cache"] = (base_filtered, current, prior)
+    st.session_state["_trade_filter_signature"] = _filter_signature
 prior_year = selected_year - 1
-prior = base_filtered[(base_filtered["Year"] == prior_year) & base_filtered["MonthNum"].isin(months_present)].copy()
 if current.empty:
     empty_state(
         "No matching trade records",
@@ -2345,9 +2448,13 @@ page = st.session_state.get("petrotrade_active_page", "Overview")
 render_feature_guide(page)
 
 # =============================================================================
-# PAGE 1: OVERVIEW
+# COMMIT 29: PAGE-LEVEL FRAGMENTS FOR RESPONSIVE INTERACTIONS
+# Each page is rendered in a fragment so local controls do not rerun the full app.
+# Requires Streamlit >= 1.40 (already specified in requirements).
 # =============================================================================
-if page == "Overview":
+
+@st.fragment
+def render_overview_fragment():
     section("WELCOME / START HERE", "From raw trade records to market signals", "Use the live controls above to set the year, months, commodity families, HS chapters, partner market, chart style and market-ranking depth, then select Apply analysis filters. This page recalculates headline KPIs and the scenario lab from the applied data.")
     st.markdown(
         "<div class='info-panel'><b>How to use PetroTrade:</b><br>"
@@ -3354,17 +3461,20 @@ if page == "Overview":
             fig.update_layout(showlegend=False, yaxis_title="Value (US$ billion)", xaxis_title="", margin=dict(l=10, r=15, t=25, b=15))
             render_chart(fig, "overview_scenario_lab", 300, legend=False)
 
-# =============================================================================
-# COMMIT 26: PRICE INTELLIGENCE
-# =============================================================================
-elif page == "Price Intelligence":
+    # =============================================================================
+    # COMMIT 26: PRICE INTELLIGENCE
+    # =============================================================================
+
+
+@st.fragment
+def render_price_intelligence_fragment():
     section(
         "GLOBAL COMMODITY CONTEXT / PRICE INTELLIGENCE",
         "Track crude benchmarks alongside India's trade activity",
         "Explore historical World Bank crude-oil benchmarks, compare monthly movements, and add PPAC consumption as domestic context. Price and trade values remain separate measures.",
     )
 
-    price_data = load_external_dataset(WORLD_BANK_PRICE_FILE, "World Bank monthly price data")
+    price_data = load_prepared_price_dataset(WORLD_BANK_PRICE_FILE, "World Bank monthly price data")
     ppac_monthly_data = load_external_dataset(PPAC_MONTHLY_FILE, "PPAC monthly consumption data")
     ppac_annual_data = load_external_dataset(PPAC_ANNUAL_FILE, "PPAC annual consumption data")
 
@@ -3375,9 +3485,6 @@ elif page == "Price Intelligence":
             "Check that `data/processed/worldbank/world_bank_monthly_prices.csv` exists, then run the preprocessing script.",
         )
     else:
-        price_data["Date"] = pd.to_datetime(price_data["Date"], errors="coerce")
-        price_data["Price"] = pd.to_numeric(price_data["Price"], errors="coerce")
-        price_data = price_data.dropna(subset=["Date", "Price", "Commodity"]).copy()
         crude_benchmarks = [
             "Crude oil, average", "Crude oil, Brent", "Crude oil, Dubai", "Crude oil, WTI"
         ]
@@ -3514,10 +3621,13 @@ elif page == "Price Intelligence":
                     )
 
 
-# =============================================================================
-# COMMIT 27: DOMESTIC PETROLEUM FUNDAMENTALS
-# =============================================================================
-elif page == "Domestic Fundamentals":
+    # =============================================================================
+    # COMMIT 27: DOMESTIC PETROLEUM FUNDAMENTALS
+    # =============================================================================
+
+
+@st.fragment
+def render_domestic_fundamentals_fragment():
     section(
         "PPAC / DOMESTIC FUNDAMENTALS",
         "How is India's domestic petroleum market moving?",
@@ -3545,14 +3655,20 @@ elif page == "Domestic Fundamentals":
             "Place the raw PPAC files under `data/external/ppac/` and run `python preprocess_external_data.py`."
         )
     else:
-        consumption_tab, lpg_tab, state_tab = st.tabs(
-            ["Consumption trends", "LPG fundamentals", "State analysis"]
+        domestic_section = st.segmented_control(
+            "Domestic analysis",
+            options=["Consumption trends", "LPG fundamentals", "State analysis"],
+            default="Consumption trends",
+            key="domestic_fundamentals_section",
+            label_visibility="collapsed",
+            selection_mode="single",
         )
+        domestic_section = domestic_section or "Consumption trends"
 
         # ---------------------------------------------------------------------
         # TAB 1: Consumption trends
         # ---------------------------------------------------------------------
-        with consumption_tab:
+        if domestic_section == "Consumption trends":
             section(
                 "01 / CONSUMPTION",
                 "Product consumption over time",
@@ -3663,7 +3779,7 @@ elif page == "Domestic Fundamentals":
         # ---------------------------------------------------------------------
         # TAB 2: LPG marketing and supply context
         # ---------------------------------------------------------------------
-        with lpg_tab:
+        elif domestic_section == "LPG fundamentals":
             section(
                 "02 / LPG FUNDAMENTALS",
                 "Production, consumption and imports",
@@ -3737,7 +3853,7 @@ elif page == "Domestic Fundamentals":
         # ---------------------------------------------------------------------
         # TAB 3: State/UT analysis
         # ---------------------------------------------------------------------
-        with state_tab:
+        elif domestic_section == "State analysis":
             section(
                 "03 / STATE & UT ANALYSIS",
                 "Where are petroleum-product sales concentrated?",
@@ -3851,10 +3967,13 @@ elif page == "Domestic Fundamentals":
                     )
 
 
-# =============================================================================
-# COMMIT 23: TRADE ANOMALY & OUTLIER MONITOR
-# =============================================================================
-elif page == "Anomaly Monitor":
+    # =============================================================================
+    # COMMIT 23: TRADE ANOMALY & OUTLIER MONITOR
+    # =============================================================================
+
+
+@st.fragment
+def render_anomaly_monitor_fragment():
     section(
         "TRADE SIGNALS / ANOMALY MONITOR",
         "Where has recorded trade moved unusually?",
@@ -4028,10 +4147,13 @@ elif page == "Anomaly Monitor":
         )
 
 
-# =============================================================================
-# PAGE 2: COMMODITY BREAKDOWN
-# =============================================================================
-elif page == "Commodity breakdown":
+    # =============================================================================
+    # PAGE 2: COMMODITY BREAKDOWN
+    # =============================================================================
+
+
+@st.fragment
+def render_commodity_breakdown_fragment():
     section("COMMODITY INTELLIGENCE", "Categorise every selected commodity group", "Each row combines the HS chapter, a readable commodity group, a higher-level segment, and recorded value for the selected year.")
     st.markdown(
         "<div class='info-panel'><b>What this page tells you:</b> compare the scale of each category, see which groups are strengthening or weakening year over year, and inspect the month-by-month pattern. These are broad HS chapter groups. The source does not provide product-level detail within a chapter.</div>",
@@ -4556,10 +4678,13 @@ elif page == "Commodity breakdown":
                 explanations.append({"HS chapter": code, "Commodity group": info["commodity"], "Analytical category": info["category"], "Scope note": info["description"]})
         st.dataframe(pd.DataFrame(explanations), use_container_width=True, hide_index=True)
 
-# =============================================================================
-# PAGE 3: COMMODITY DEEP DIVE
-# =============================================================================
-elif page == "Commodity deep dive":
+    # =============================================================================
+    # PAGE 3: COMMODITY DEEP DIVE
+    # =============================================================================
+
+
+@st.fragment
+def render_commodity_deep_dive_fragment():
     section(
         "COMMODITY DEEP DIVE",
         "Understand one commodity from every angle",
@@ -4947,10 +5072,13 @@ elif page == "Commodity deep dive":
             "The selected HS chapter is a broad product group. The profile aggregates the selected month's USD million values across the selected trade flow and partner scope. Year-on-year growth compares the same selected months in the previous year and is shown only when the previous-period value is positive. Partner shares and rankings exclude aggregate or unspecified country labels. The annual history chart uses the same selected months for each year and shows the count of months available. These outputs describe the supplied data; they do not identify causes or forecast future trade."
         )
 
-# =============================================================================
-# PAGE 4: MARKET OPPORTUNITY MATRIX
-# =============================================================================
-elif page == "Market opportunity matrix":
+    # =============================================================================
+    # PAGE 4: MARKET OPPORTUNITY MATRIX
+    # =============================================================================
+
+
+@st.fragment
+def render_market_opportunity_matrix_fragment():
     section(
         "MARKET OPPORTUNITY MATRIX",
         "Where should an analyst look first?",
@@ -5324,10 +5452,13 @@ elif page == "Market opportunity matrix":
             type="primary",
         )
 
-# =============================================================================
-# PAGE 5: MARKET CONCENTRATION & RISK ANALYSIS
-# =============================================================================
-elif page == "Concentration & risk":
+    # =============================================================================
+    # PAGE 5: MARKET CONCENTRATION & RISK ANALYSIS
+    # =============================================================================
+
+
+@st.fragment
+def render_concentration_risk_fragment():
     section(
         "MARKET CONCENTRATION & RISK",
         "How dependent is each commodity on a small set of markets?",
@@ -5652,10 +5783,13 @@ elif page == "Concentration & risk":
                 "They flag records for investigation; they do not prove that a commodity is risky."
             )
 
-# =============================================================================
-# PAGE 6: IMPORTS VS EXPORTS
-# =============================================================================
-elif page == "Imports vs exports":
+    # =============================================================================
+    # PAGE 6: IMPORTS VS EXPORTS
+    # =============================================================================
+
+
+@st.fragment
+def render_imports_vs_exports_fragment():
     section("TRADE-FLOW COMPARISON", "See imports, exports and net trade position", "This page requires flow-specific datasets. The app does not infer import/export direction from the value columns.")
     st.markdown(
         "<div class='info-panel'><b>Definitions:</b> Imports are goods brought into the country; exports are goods sent out of the country. For this dashboard, <b>trade balance = exports − imports</b>. A positive balance means exports exceed imports for the selected commodity group and period; a negative balance means imports exceed exports.</div>",
@@ -5723,10 +5857,13 @@ elif page == "Imports vs exports":
             fig.update_layout(xaxis_title="Recorded value (US$ billion)", yaxis_title="")
             render_chart(fig, "flow_available_only", 350)
 
-# =============================================================================
-# PAGE 7: PARTNER MARKETS
-# =============================================================================
-elif page == "Partner markets":
+    # =============================================================================
+    # PAGE 7: PARTNER MARKETS
+    # =============================================================================
+
+
+@st.fragment
+def render_partner_markets_fragment():
     section("PARTNER EXPLORER", "Understand which markets drive recorded value", "Choose a partner to inspect its monthly trajectory, commodity mix, and year-on-year movement.")
 
     # ============================================================
@@ -6284,10 +6421,13 @@ elif page == "Partner markets":
         st.dataframe(compare, use_container_width=True, hide_index=True, height=compact_height(len(compare), max_height=320),
                      column_config={"Selected period (US$ B)": st.column_config.NumberColumn(format="$%.2fB"), "Comparable prior (US$ B)": st.column_config.NumberColumn(format="$%.2fB"), "YoY change (%)": st.column_config.NumberColumn(format="%.1f%%")})
 
-# =============================================================================
-# PAGE 8: DATA & METHODOLOGY
-# =============================================================================
-else:
+    # =============================================================================
+    # PAGE 8: DATA & METHODOLOGY
+    # =============================================================================
+
+
+@st.fragment
+def render_data_methodology_fragment():
     section("DATA & METHODOLOGY", "Inspect, validate and export the underlying records", "Use this page to check the data behind the visuals and download a filtered extract for further analysis.")
     st.markdown(
         "<div class='info-panel'><b>How the dashboard calculates values:</b> each monthly USD million column is reshaped into one row per HS chapter, partner, month, and flow. The app removes aggregate TOTAL country rows, maps the five selected HS chapters to readable commodity labels, and converts USD million to USD billion for selected charts. Year-on-year comparisons use matching months.</div>",
@@ -6501,8 +6641,35 @@ else:
     )
 
 
+
+# =============================================================================
+# PAGE 1: OVERVIEW
+# =============================================================================
+if page == "Overview":
+    render_overview_fragment()
+elif page == "Price Intelligence":
+    render_price_intelligence_fragment()
+elif page == "Domestic Fundamentals":
+    render_domestic_fundamentals_fragment()
+elif page == "Anomaly Monitor":
+    render_anomaly_monitor_fragment()
+elif page == "Commodity breakdown":
+    render_commodity_breakdown_fragment()
+elif page == "Commodity deep dive":
+    render_commodity_deep_dive_fragment()
+elif page == "Market opportunity matrix":
+    render_market_opportunity_matrix_fragment()
+elif page == "Concentration & risk":
+    render_concentration_risk_fragment()
+elif page == "Imports vs exports":
+    render_imports_vs_exports_fragment()
+elif page == "Partner markets":
+    render_partner_markets_fragment()
+else:
+    render_data_methodology_fragment()
+
 st.divider()
 st.markdown(
-    "<div class='panel-note'>PetroTrade Intelligence · DGCIS CSV supplied for this project. Commodity groups are derived from HS chapters. The app preserves the distinction between imported, exported, and unverified trade-flow data. Use the visible live controls to update the whole workspace. Hover over charts for values; use each chart's modebar to zoom, pan, or download the image.</div>",
+    "<div class='panel-note'>PetroTrade Intelligence · DGCIS CSV supplied for this project. Commodity groups are derived from HS chapters. The app preserves the distinction between imported, exported, and unverified trade-flow data. Apply global filters to update the workspace; page-level controls refresh their own analysis section. Hover over charts for values; use each chart's modebar to zoom, pan, or download the image.</div>",
     unsafe_allow_html=True,
 )
