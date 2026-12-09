@@ -1764,6 +1764,662 @@ def build_partner_comparison_report(summary, monthly, commodity, metadata):
 
 
 # =============================================================================
+# COMMIT 30: EXECUTIVE TRADE INTELLIGENCE PDF REPORTS
+# =============================================================================
+class _PTPDFBarChart:
+    """Small vector horizontal bar chart drawn directly into a ReportLab PDF."""
+    def __init__(self, Flowable, title, rows, value_suffix="M"):
+        self._Flowable = Flowable
+        self.title = title
+        self.rows = [(str(label), float(value)) for label, value in rows if pd.notna(value)]
+        self.value_suffix = value_suffix
+        self.height = 142
+        self.width = 480
+
+    def as_flowable(self):
+        from reportlab.lib import colors
+        class ChartFlowable(self._Flowable):
+            def __init__(chart_self, owner):
+                super().__init__()
+                chart_self.owner = owner
+                chart_self.height = owner.height
+
+            def wrap(chart_self, availWidth, availHeight):
+                chart_self.width = availWidth
+                return availWidth, chart_self.height
+
+            def draw(chart_self):
+                c = chart_self.canv
+                o = chart_self.owner
+                c.saveState()
+                c.setFillColor(colors.HexColor("#17263D"))
+                c.setFont("Helvetica-Bold", 9)
+                c.drawString(0, o.height - 12, o.title[:105])
+                plot_top = o.height - 29
+                row_h = 18
+                label_w = min(148, chart_self.width * 0.34)
+                plot_w = max(100, chart_self.width - label_w - 64)
+                max_v = max([v for _, v in o.rows] + [0.0])
+                if max_v <= 0:
+                    c.setFillColor(colors.HexColor("#667085"))
+                    c.setFont("Helvetica", 8)
+                    c.drawString(0, plot_top - 20, "No comparable positive values are available for this chart.")
+                    c.restoreState()
+                    return
+                for i, (label, value) in enumerate(o.rows[:5]):
+                    y = plot_top - (i + 1) * row_h
+                    c.setFillColor(colors.HexColor("#475467"))
+                    c.setFont("Helvetica", 7.2)
+                    short_label = label if len(label) <= 25 else label[:22] + "..."
+                    c.drawString(0, y + 3, short_label)
+                    c.setFillColor(colors.HexColor("#E9EEF6"))
+                    c.roundRect(label_w, y, plot_w, 9, 3, stroke=0, fill=1)
+                    c.setFillColor(colors.HexColor("#5B8DEF"))
+                    c.roundRect(label_w, y, max(1, plot_w * value / max_v), 9, 3, stroke=0, fill=1)
+                    c.setFillColor(colors.HexColor("#344054"))
+                    c.setFont("Helvetica", 7)
+                    c.drawRightString(chart_self.width, y + 2, f"{value:,.1f}{o.value_suffix}")
+                c.restoreState()
+        return ChartFlowable(self)
+
+
+class _PTPDFLineChart:
+    """Compact multi-series monthly line chart using vector PDF drawing."""
+    def __init__(self, Flowable, title, series, y_label=""):
+        self._Flowable = Flowable
+        self.title = title
+        self.series = series
+        self.y_label = y_label
+        self.height = 176
+        self.width = 480
+
+    def as_flowable(self):
+        from reportlab.lib import colors
+        class ChartFlowable(self._Flowable):
+            def __init__(chart_self, owner):
+                super().__init__()
+                chart_self.owner = owner
+                chart_self.height = owner.height
+
+            def wrap(chart_self, availWidth, availHeight):
+                chart_self.width = availWidth
+                return availWidth, chart_self.height
+
+            def draw(chart_self):
+                c = chart_self.canv
+                o = chart_self.owner
+                c.saveState()
+                c.setFillColor(colors.HexColor("#17263D"))
+                c.setFont("Helvetica-Bold", 9)
+                c.drawString(0, o.height - 12, o.title[:105])
+                valid = [(name, [(pd.Timestamp(d), float(v)) for d, v in points if pd.notna(v)])
+                         for name, points in o.series]
+                valid = [(name, pts) for name, pts in valid if len(pts) >= 2]
+                if not valid:
+                    c.setFillColor(colors.HexColor("#667085"))
+                    c.setFont("Helvetica", 8)
+                    c.drawString(0, o.height - 38, "Price observations are unavailable for the selected reporting cut-off.")
+                    c.restoreState()
+                    return
+                all_dates = [d for _, pts in valid for d, _ in pts]
+                all_values = [v for _, pts in valid for _, v in pts]
+                min_x, max_x = min(all_dates), max(all_dates)
+                min_y, max_y = min(all_values), max(all_values)
+                if max_y == min_y:
+                    max_y += 1
+                    min_y -= 1
+                left, right = 38, chart_self.width - 12
+                bottom, top = 30, o.height - 38
+                plot_w, plot_h = right - left, top - bottom
+                c.setStrokeColor(colors.HexColor("#D0D5DD"))
+                c.setLineWidth(0.45)
+                for tick in range(5):
+                    y = bottom + plot_h * tick / 4
+                    value = min_y + (max_y - min_y) * tick / 4
+                    c.line(left, y, right, y)
+                    c.setFillColor(colors.HexColor("#667085"))
+                    c.setFont("Helvetica", 6.5)
+                    c.drawRightString(left - 5, y - 2, f"{value:,.0f}")
+                span_days = max(1, (max_x - min_x).days)
+                palette = ["#5B8DEF", "#F2B84B", "#35A98A", "#9275D8"]
+                for idx, (name, pts) in enumerate(valid):
+                    color = colors.HexColor(palette[idx % len(palette)])
+                    coords = []
+                    for date, val in pts:
+                        x = left + ((date - min_x).days / span_days) * plot_w
+                        y = bottom + ((val - min_y) / (max_y - min_y)) * plot_h
+                        coords.append((x, y))
+                    c.setStrokeColor(color)
+                    c.setLineWidth(1.5)
+                    path = c.beginPath()
+                    path.moveTo(*coords[0])
+                    for x, y in coords[1:]:
+                        path.lineTo(x, y)
+                    c.drawPath(path, stroke=1, fill=0)
+                    c.setFillColor(color)
+                    for x, y in coords[-min(5, len(coords)):]:
+                        c.circle(x, y, 1.5, stroke=0, fill=1)
+                c.setFillColor(colors.HexColor("#667085"))
+                c.setFont("Helvetica", 6.5)
+                c.drawString(left, 16, min_x.strftime("%b %Y"))
+                c.drawRightString(right, 16, max_x.strftime("%b %Y"))
+                legend_x, legend_y = left, o.height - 26
+                for idx, (name, _) in enumerate(valid):
+                    color = colors.HexColor(palette[idx % len(palette)])
+                    c.setFillColor(color)
+                    c.circle(legend_x, legend_y, 2.5, stroke=0, fill=1)
+                    c.setFillColor(colors.HexColor("#475467"))
+                    c.setFont("Helvetica", 6.5)
+                    c.drawString(legend_x + 6, legend_y - 2, name[:22])
+                    legend_x += max(85, 6 * len(name) + 22)
+                c.restoreState()
+        return ChartFlowable(self)
+
+
+@st.cache_data(show_spinner=False, max_entries=8)
+def build_executive_trade_pdf(
+    current_frame,
+    prior_frame,
+    price_frame,
+    ppac_monthly_frame,
+    ppac_annual_frame,
+    ppac_lpg_frame,
+    ppac_state_annual_frame,
+    metadata,
+    report_mode,
+):
+    """Generate a filter-aware 3-page or 6-page PetroTrade PDF report."""
+    try:
+        from reportlab.lib import colors
+        from reportlab.lib.enums import TA_LEFT, TA_RIGHT
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.lib.units import mm
+        from reportlab.platypus import (
+            SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle,
+            PageBreak, HRFlowable, KeepTogether, Flowable,
+        )
+        from xml.sax.saxutils import escape
+    except ImportError as exc:
+        raise RuntimeError("PDF export requires ReportLab. Install it with `pip install reportlab`.") from exc
+
+    output = BytesIO()
+    doc = SimpleDocTemplate(
+        output, pagesize=A4,
+        rightMargin=15 * mm, leftMargin=15 * mm,
+        topMargin=17 * mm, bottomMargin=17 * mm,
+        title="PetroTrade Intelligence - Executive Trade Report",
+        author="PetroTrade Intelligence",
+    )
+    styles = getSampleStyleSheet()
+    styles.add(ParagraphStyle(
+        name="PTReportTitle", parent=styles["Title"], fontName="Helvetica-Bold",
+        fontSize=23, leading=27, textColor=colors.HexColor("#17263D"),
+        alignment=TA_LEFT, spaceAfter=5,
+    ))
+    styles.add(ParagraphStyle(
+        name="PTReportSub", parent=styles["Normal"], fontName="Helvetica",
+        fontSize=9, leading=13, textColor=colors.HexColor("#667085"), spaceAfter=9,
+    ))
+    styles.add(ParagraphStyle(
+        name="PTSection", parent=styles["Heading2"], fontName="Helvetica-Bold",
+        fontSize=13, leading=16, textColor=colors.HexColor("#17263D"),
+        spaceBefore=5, spaceAfter=6,
+    ))
+    styles.add(ParagraphStyle(
+        name="PTSubsection", parent=styles["Heading3"], fontName="Helvetica-Bold",
+        fontSize=9, leading=12, textColor=colors.HexColor("#344054"),
+        spaceBefore=5, spaceAfter=4,
+    ))
+    styles.add(ParagraphStyle(
+        name="PTBody", parent=styles["BodyText"], fontName="Helvetica",
+        fontSize=8.1, leading=11.3, textColor=colors.HexColor("#344054"), spaceAfter=4,
+    ))
+    styles.add(ParagraphStyle(
+        name="PTSmall", parent=styles["BodyText"], fontName="Helvetica",
+        fontSize=7, leading=9, textColor=colors.HexColor("#667085"), spaceAfter=3,
+    ))
+    styles.add(ParagraphStyle(
+        name="PTTable", parent=styles["BodyText"], fontName="Helvetica",
+        fontSize=6.9, leading=8.5, textColor=colors.HexColor("#344054"),
+    ))
+    styles.add(ParagraphStyle(
+        name="PTTableHead", parent=styles["BodyText"], fontName="Helvetica-Bold",
+        fontSize=6.9, leading=8.5, textColor=colors.white,
+    ))
+
+    navy = colors.HexColor("#17263D")
+    blue = colors.HexColor("#5B8DEF")
+    pale = colors.HexColor("#EEF3FA")
+    muted = colors.HexColor("#667085")
+    white = colors.white
+
+    def para(text, style="PTBody"):
+        return Paragraph(escape(str(text)).replace("\n", "<br/>"), styles[style])
+
+    def money_mn(value):
+        if value is None or pd.isna(value):
+            return "Not available"
+        value = float(value)
+        return f"US${value / 1000:,.2f}B" if abs(value) >= 1000 else f"US${value:,.1f}M"
+
+    def pct(value):
+        return "Not available" if value is None or pd.isna(value) else f"{float(value):+,.1f}%"
+
+    def fmt_num(value, decimals=1):
+        return "Not available" if value is None or pd.isna(value) else f"{float(value):,.{decimals}f}"
+
+    def pdf_table(headers, rows, widths=None, font_size=6.9):
+        matrix = [[para(h, "PTTableHead") for h in headers]]
+        for row in rows:
+            matrix.append([para(cell, "PTTable") for cell in row])
+        table = Table(matrix, colWidths=widths, repeatRows=1, hAlign="LEFT")
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), navy),
+            ("TEXTCOLOR", (0, 0), (-1, 0), white),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [white, pale]),
+            ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#D8E0EA")),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 5),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        return table
+
+    def metric_grid(metrics):
+        cells = []
+        for label, value, detail in metrics:
+            block = Table([
+                [para(label.upper(), "PTSmall")],
+                [Paragraph(escape(str(value)), ParagraphStyle(
+                    name="PTMetricValue", fontName="Helvetica-Bold", fontSize=14,
+                    leading=17, textColor=navy,
+                ))],
+                [para(detail, "PTSmall")],
+            ], colWidths=[(doc.width - 18) / 4])
+            block.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, -1), pale),
+                ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#D8E0EA")),
+                ("LEFTPADDING", (0, 0), (-1, -1), 7),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ]))
+            cells.append(block)
+        grid = Table([cells], colWidths=[(doc.width - 18) / 4] * 4, hAlign="LEFT")
+        grid.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 0),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+            ("TOPPADDING", (0, 0), (-1, -1), 0),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+        ]))
+        return grid
+
+    def add_section(story, title, note=None):
+        story.append(para(title, "PTSection"))
+        if note:
+            story.append(para(note, "PTSmall"))
+
+    current = current_frame.copy() if current_frame is not None else pd.DataFrame()
+    prior = prior_frame.copy() if prior_frame is not None else pd.DataFrame()
+    price_data = price_frame.copy() if price_frame is not None else pd.DataFrame()
+    ppac_monthly = ppac_monthly_frame.copy() if ppac_monthly_frame is not None else pd.DataFrame()
+    ppac_annual = ppac_annual_frame.copy() if ppac_annual_frame is not None else pd.DataFrame()
+    ppac_lpg = ppac_lpg_frame.copy() if ppac_lpg_frame is not None else pd.DataFrame()
+    ppac_state = ppac_state_annual_frame.copy() if ppac_state_annual_frame is not None else pd.DataFrame()
+
+    current_total = float(current["Value_USD_Mn"].sum()) if not current.empty else np.nan
+    prior_total = float(prior["Value_USD_Mn"].sum()) if not prior.empty else np.nan
+    yoy = (current_total / prior_total - 1) * 100 if pd.notna(prior_total) and prior_total > 0 else np.nan
+
+    commodity_current = current.groupby("Commodity", as_index=False)["Value_USD_Mn"].sum() if not current.empty else pd.DataFrame(columns=["Commodity", "Value_USD_Mn"])
+    commodity_current = commodity_current.sort_values("Value_USD_Mn", ascending=False)
+    partner_current_frame = current.copy()
+    if "CountryKey" in partner_current_frame.columns:
+        partner_current_frame = partner_current_frame[~partner_current_frame["CountryKey"].isin(EXCLUDED_MARKETS)]
+    partner_current = partner_current_frame.groupby("DisplayCountry", as_index=False)["Value_USD_Mn"].sum() if not partner_current_frame.empty else pd.DataFrame(columns=["DisplayCountry", "Value_USD_Mn"])
+    partner_current = partner_current.sort_values("Value_USD_Mn", ascending=False)
+
+    def comparable_movers(now_frame, old_frame, column):
+        if now_frame.empty or old_frame.empty:
+            return pd.DataFrame(columns=[column, "Current", "Prior", "Change", "YoY"])
+        now_values = now_frame.groupby(column)["Value_USD_Mn"].sum().rename("Current")
+        old_values = old_frame.groupby(column)["Value_USD_Mn"].sum().rename("Prior")
+        result = pd.concat([now_values, old_values], axis=1, join="inner").reset_index()
+        if result.empty:
+            return pd.DataFrame(columns=[column, "Current", "Prior", "Change", "YoY"])
+        result["Change"] = result["Current"] - result["Prior"]
+        result["YoY"] = np.where(result["Prior"] > 0, (result["Change"] / result["Prior"]) * 100, np.nan)
+        return result.sort_values("Change", ascending=False).reset_index(drop=True)
+
+    commodity_movers = comparable_movers(current, prior, "Commodity")
+    partner_prior_frame = prior.copy()
+    if "CountryKey" in partner_prior_frame.columns:
+        partner_prior_frame = partner_prior_frame[~partner_prior_frame["CountryKey"].isin(EXCLUDED_MARKETS)]
+    partner_movers = comparable_movers(partner_current_frame, partner_prior_frame, "DisplayCountry")
+
+    top_commodity = commodity_current.iloc[0] if not commodity_current.empty else None
+    top_partner = partner_current.iloc[0] if not partner_current.empty else None
+    top5_market_share = (
+        partner_current.head(5)["Value_USD_Mn"].sum() / partner_current["Value_USD_Mn"].sum() * 100
+        if not partner_current.empty and partner_current["Value_USD_Mn"].sum() > 0 else np.nan
+    )
+
+    price_series = ["Crude oil, average", "Crude oil, Brent", "Crude oil, Dubai", "Crude oil, WTI"]
+    price_summary_rows = []
+    price_chart_series = []
+    if not price_data.empty and {"Date", "Commodity", "Price", "Unit"}.issubset(price_data.columns):
+        price_data["Date"] = pd.to_datetime(price_data["Date"], errors="coerce")
+        price_data["Price"] = pd.to_numeric(price_data["Price"], errors="coerce")
+        report_cutoff = pd.to_datetime(metadata.get("report_cutoff"), errors="coerce")
+        price_data = price_data.dropna(subset=["Date", "Price"])
+        if pd.notna(report_cutoff):
+            price_data = price_data[price_data["Date"] <= report_cutoff]
+        for benchmark in price_series:
+            series_frame = price_data[price_data["Commodity"] == benchmark].sort_values("Date")
+            if series_frame.empty:
+                continue
+            latest = series_frame.iloc[-1]
+            latest_date = latest["Date"]
+            previous_month = series_frame.loc[series_frame["Date"] == latest_date - pd.DateOffset(months=1), "Price"]
+            previous_year = series_frame.loc[series_frame["Date"] == latest_date - pd.DateOffset(months=12), "Price"]
+            mom = (float(latest["Price"]) / float(previous_month.iloc[-1]) - 1) * 100 if len(previous_month) and previous_month.iloc[-1] != 0 else np.nan
+            yoy_price = (float(latest["Price"]) / float(previous_year.iloc[-1]) - 1) * 100 if len(previous_year) and previous_year.iloc[-1] != 0 else np.nan
+            price_summary_rows.append((benchmark, latest_date.strftime("%b %Y"), fmt_num(latest["Price"], 2), str(latest["Unit"]), pct(mom), pct(yoy_price)))
+            trend = series_frame.tail(36)
+            price_chart_series.append((benchmark.replace("Crude oil, ", ""), list(zip(trend["Date"].tolist(), trend["Price"].tolist()))))
+
+    # PPAC context datasets retain source frequency and units.
+    ppac_monthly_latest_date = None
+    ppac_monthly_top = pd.DataFrame()
+    if not ppac_monthly.empty and {"Date", "Product", "Quantity"}.issubset(ppac_monthly.columns):
+        ppac_monthly["Date"] = pd.to_datetime(ppac_monthly["Date"], errors="coerce")
+        ppac_monthly["Quantity"] = pd.to_numeric(ppac_monthly["Quantity"], errors="coerce")
+        ppac_monthly = ppac_monthly.dropna(subset=["Date", "Quantity", "Product"])
+        if not ppac_monthly.empty:
+            ppac_monthly_latest_date = ppac_monthly["Date"].max()
+            ppac_monthly_top = ppac_monthly[ppac_monthly["Date"] == ppac_monthly_latest_date].sort_values("Quantity", ascending=False).head(6)
+
+    annual_fy = None
+    ppac_annual_top = pd.DataFrame()
+    if not ppac_annual.empty and {"FinancialYear", "Product", "Consumption"}.issubset(ppac_annual.columns):
+        ppac_annual["Consumption"] = pd.to_numeric(ppac_annual["Consumption"], errors="coerce")
+        annual_clean = ppac_annual.dropna(subset=["FinancialYear", "Product", "Consumption"]).copy()
+        annual_clean = annual_clean[~annual_clean["Product"].astype(str).str.strip().str.lower().isin({"all india", "total", "all products"})]
+        if not annual_clean.empty:
+            annual_fy = sorted(annual_clean["FinancialYear"].unique(), key=lambda x: int(str(x)[:4]))[-1]
+            ppac_annual_top = annual_clean[annual_clean["FinancialYear"] == annual_fy].sort_values("Consumption", ascending=False).head(7)
+
+    lpg_rows = []
+    if not ppac_lpg.empty and {"FinancialYear", "Metric", "Value"}.issubset(ppac_lpg.columns):
+        ppac_lpg["Value"] = pd.to_numeric(ppac_lpg["Value"], errors="coerce")
+        lpg_clean = ppac_lpg.dropna(subset=["FinancialYear", "Metric", "Value"])
+        if not lpg_clean.empty:
+            latest_lpg_fy = sorted(lpg_clean["FinancialYear"].unique(), key=lambda x: int(str(x)[:4]))[-1]
+            wanted = ["LPG production", "LPG consumption", "Imports", "Import dependency percentage of LPG^", "PSU sales"]
+            latest_lpg = lpg_clean[lpg_clean["FinancialYear"] == latest_lpg_fy].set_index("Metric")
+            for metric in wanted:
+                if metric in latest_lpg.index:
+                    row = latest_lpg.loc[metric]
+                    lpg_rows.append((metric, fmt_num(row["Value"], 2), str(row["Unit"]), str(latest_lpg_fy)))
+
+    state_latest_fy = None
+    state_top = pd.DataFrame()
+    if not ppac_state.empty and {"FinancialYear", "State", "Sales_TMT"}.issubset(ppac_state.columns):
+        ppac_state["Sales_TMT"] = pd.to_numeric(ppac_state["Sales_TMT"], errors="coerce")
+        state_clean = ppac_state.dropna(subset=["FinancialYear", "State", "Sales_TMT"])
+        if not state_clean.empty:
+            state_latest_fy = sorted(state_clean["FinancialYear"].unique(), key=lambda x: int(str(x)[:4]))[-1]
+            state_top = state_clean[state_clean["FinancialYear"] == state_latest_fy].sort_values("Sales_TMT", ascending=False).head(5)
+
+    generated_label = str(metadata.get("generated_on", ""))
+    report_period = str(metadata.get("period_label", "Selected reporting period"))
+    prior_period = str(metadata.get("prior_period_label", "Comparable prior year"))
+    mode_detailed = str(report_mode).lower().startswith("detailed")
+    story = []
+
+    # PAGE 1: Executive summary (both formats)
+    story.append(Spacer(1, 8))
+    story.append(para("PETROTRADE INTELLIGENCE", "PTSmall"))
+    story.append(para("Executive Trade Intelligence Report", "PTReportTitle"))
+    story.append(para(f"{report_period}  |  Generated {generated_label}  |  {'Detailed report' if mode_detailed else 'Executive summary'}", "PTReportSub"))
+    story.append(HRFlowable(width="100%", thickness=1.5, color=blue, spaceBefore=2, spaceAfter=11))
+
+    metric_data = [
+        ("Recorded trade value", money_mn(current_total), "Current applied scope"),
+        ("Year-on-year change", pct(yoy), f"Compared with {prior_period}"),
+        ("Named partner markets", f"{len(partner_current):,}", "In current period"),
+        ("Top-five market share", pct(top5_market_share), "Of named-market value"),
+    ]
+    story.append(metric_grid(metric_data))
+    story.append(Spacer(1, 12))
+    add_section(story, "Executive snapshot", "Observations describe the selected records and do not establish causes or predict future results.")
+    snapshot_lines = []
+    if top_commodity is not None:
+        share = (float(top_commodity["Value_USD_Mn"]) / current_total * 100) if current_total > 0 else np.nan
+        snapshot_lines.append(f"Leading commodity: <b>{escape(str(top_commodity['Commodity']))}</b> at {money_mn(top_commodity['Value_USD_Mn'])} ({pct(share)} of current recorded value).")
+    else:
+        snapshot_lines.append("No commodity-level summary is available for this applied selection.")
+    if top_partner is not None:
+        snapshot_lines.append(f"Leading named partner: <b>{escape(str(top_partner['DisplayCountry']))}</b> at {money_mn(top_partner['Value_USD_Mn'])}.")
+    else:
+        snapshot_lines.append("No named partner markets are available in the current records.")
+    if not commodity_movers.empty:
+        commodity_gains = commodity_movers[commodity_movers["Change"] > 0]
+        commodity_declines = commodity_movers[commodity_movers["Change"] < 0]
+        if not commodity_gains.empty:
+            biggest_gain = commodity_gains.sort_values("Change", ascending=False).iloc[0]
+            snapshot_lines.append(f"Largest comparable commodity increase: <b>{escape(str(biggest_gain['Commodity']))}</b>, {money_mn(biggest_gain['Change'])} ({pct(biggest_gain['YoY'])}).")
+        else:
+            snapshot_lines.append("No commodity recorded an absolute increase against its comparable prior-period value.")
+        if not commodity_declines.empty:
+            biggest_decline = commodity_declines.sort_values("Change", ascending=True).iloc[0]
+            snapshot_lines.append(f"Largest comparable commodity decline: <b>{escape(str(biggest_decline['Commodity']))}</b>, {money_mn(biggest_decline['Change'])} ({pct(biggest_decline['YoY'])}).")
+        else:
+            snapshot_lines.append("No commodity recorded an absolute decline against its comparable prior-period value.")
+    else:
+        snapshot_lines.append("Commodity movement comparison is unavailable because comparable prior-period observations are not present.")
+    if not partner_movers.empty:
+        eligible_growth = partner_movers.dropna(subset=["YoY"])
+        eligible_growth = eligible_growth[eligible_growth["YoY"] > 0]
+        if not eligible_growth.empty:
+            fastest = eligible_growth.sort_values("YoY", ascending=False).iloc[0]
+            snapshot_lines.append(f"Fastest-growing comparable named partner: <b>{escape(str(fastest['DisplayCountry']))}</b> at {pct(fastest['YoY'])}.")
+    for line in snapshot_lines[:5]:
+        story.append(Paragraph("• " + line, styles["PTBody"]))
+
+    scope_rows = [
+        ("Reporting period", report_period),
+        ("Comparable period", prior_period),
+        ("Months", str(metadata.get("month_labels", "Not specified"))),
+        ("Commodity families", str(metadata.get("categories", "All selected"))),
+        ("HS chapters / commodities", str(metadata.get("commodities", "All selected"))),
+        ("Partner-market scope", str(metadata.get("market", "All partner markets"))),
+        ("Trade-flow coverage", str(metadata.get("flow_status", "Not verified"))),
+        ("Filtered DGCIS rows", f"{int(metadata.get('record_count', 0)):,}"),
+    ]
+    story.append(Spacer(1, 5))
+    story.append(pdf_table(["Applied report scope", "Selection"], scope_rows, [doc.width * 0.27, doc.width * 0.73]))
+
+    if mode_detailed:
+        story.append(PageBreak())
+        # PAGE 2: Commodity performance
+        add_section(story, "Commodity performance", "Current-period values are shown beside same-month prior-year comparisons. Growth is only calculated where both periods contain an observation.")
+        chart_rows = [(r["Commodity"], r["Value_USD_Mn"]) for _, r in commodity_current.head(6).iterrows()]
+        story.append(_PTPDFBarChart(Flowable, "Top commodities by current recorded value", chart_rows).as_flowable())
+        commodity_rows = []
+        for _, row in commodity_current.head(10).iterrows():
+            mover = commodity_movers[commodity_movers["Commodity"] == row["Commodity"]]
+            prev = mover.iloc[0]["Prior"] if not mover.empty else np.nan
+            growth = mover.iloc[0]["YoY"] if not mover.empty else np.nan
+            commodity_rows.append((str(row["Commodity"]), money_mn(row["Value_USD_Mn"]), money_mn(prev), pct(growth)))
+        story.append(pdf_table(["Commodity", "Current value", "Prior value", "YoY"], commodity_rows, [doc.width * .37, doc.width * .22, doc.width * .22, doc.width * .19]))
+        story.append(Spacer(1, 8))
+        add_section(story, "Largest comparable commodity movements")
+        movers_rows = []
+        if not commodity_movers.empty:
+            ordered = pd.concat([commodity_movers.head(5), commodity_movers.tail(5)]).drop_duplicates("Commodity")
+            for _, row in ordered.iterrows():
+                movers_rows.append((str(row["Commodity"]), money_mn(row["Change"]), pct(row["YoY"])))
+        story.append(pdf_table(["Commodity", "Change", "YoY change"], movers_rows or [("Not available", "Not available", "Not available")], [doc.width * .44, doc.width * .28, doc.width * .28]))
+
+        story.append(PageBreak())
+        # PAGE 3: Partner market performance
+        add_section(story, "Partner-market performance", "Named countries only. Aggregate labels and unspecified partner rows are excluded from market rankings.")
+        partner_chart_rows = [(r["DisplayCountry"], r["Value_USD_Mn"]) for _, r in partner_current.head(6).iterrows()]
+        story.append(_PTPDFBarChart(Flowable, "Top named partner markets by current recorded value", partner_chart_rows).as_flowable())
+        partner_table_rows = []
+        for _, row in partner_current.head(10).iterrows():
+            mover = partner_movers[partner_movers["DisplayCountry"] == row["DisplayCountry"]]
+            prev = mover.iloc[0]["Prior"] if not mover.empty else np.nan
+            growth = mover.iloc[0]["YoY"] if not mover.empty else np.nan
+            partner_table_rows.append((str(row["DisplayCountry"]), money_mn(row["Value_USD_Mn"]), money_mn(prev), pct(growth)))
+        story.append(pdf_table(["Partner market", "Current value", "Prior value", "YoY"], partner_table_rows, [doc.width * .37, doc.width * .22, doc.width * .22, doc.width * .19]))
+        story.append(Spacer(1, 8))
+        add_section(story, "Largest comparable partner movements")
+        partner_move_rows = []
+        if not partner_movers.empty:
+            ordered = pd.concat([partner_movers.head(5), partner_movers.tail(5)]).drop_duplicates("DisplayCountry")
+            for _, row in ordered.iterrows():
+                partner_move_rows.append((str(row["DisplayCountry"]), money_mn(row["Change"]), pct(row["YoY"])))
+        story.append(pdf_table(["Partner", "Change", "YoY change"], partner_move_rows or [("Not available", "Not available", "Not available")], [doc.width * .44, doc.width * .28, doc.width * .28]))
+
+        story.append(PageBreak())
+        # PAGE 4: Global prices
+        add_section(story, "Global crude-price context", "World Bank Pink Sheet monthly nominal USD price series. The report uses observations available on or before the end of the selected DGCIS reporting period.")
+        if price_chart_series:
+            story.append(_PTPDFLineChart(Flowable, "Crude benchmark prices · last 36 available months", price_chart_series, "USD/barrel").as_flowable())
+        else:
+            story.append(para("World Bank benchmark data is unavailable for the selected reporting cut-off.", "PTBody"))
+        story.append(Spacer(1, 5))
+        story.append(pdf_table(["Benchmark", "Latest month", "Price", "Source unit", "MoM", "YoY"], price_summary_rows or [("Not available", "—", "—", "—", "—", "—")], [doc.width * x for x in [.22, .15, .13, .18, .16, .16]]))
+        story.append(Spacer(1, 10))
+        story.append(para("Price observations are monthly benchmark context. They are not equivalent to DGCIS monetary trade values, and the comparison does not establish a causal relationship.", "PTSmall"))
+
+        story.append(PageBreak())
+        # PAGE 5: Domestic fundamentals
+        add_section(story, "Domestic petroleum fundamentals", "PPAC indicators are reported at their source frequencies. Monthly quantities, annual quantities and state sales are not combined.")
+        if not ppac_monthly_top.empty:
+            story.append(para(f"Monthly consumption · latest available source month: {ppac_monthly_latest_date:%b %Y} · thousand metric tonnes", "PTSubsection"))
+            story.append(pdf_table(["Product", "Quantity (TMT)"], [(r["Product"], fmt_num(r["Quantity"], 1)) for _, r in ppac_monthly_top.iterrows()], [doc.width * .65, doc.width * .35]))
+        else:
+            story.append(para("PPAC monthly consumption dataset is unavailable.", "PTBody"))
+        if not ppac_annual_top.empty:
+            story.append(Spacer(1, 7))
+            story.append(para(f"Annual consumption · latest financial year in source: {annual_fy} · million metric tonnes", "PTSubsection"))
+            story.append(pdf_table(["Product", "Consumption (MMT)"], [(r["Product"], fmt_num(r["Consumption"], 2)) for _, r in ppac_annual_top.iterrows()], [doc.width * .65, doc.width * .35]))
+        else:
+            story.append(Spacer(1, 5))
+            story.append(para("PPAC annual consumption dataset is unavailable.", "PTBody"))
+        if lpg_rows:
+            story.append(Spacer(1, 7))
+            story.append(para("LPG marketing · latest available financial year", "PTSubsection"))
+            story.append(pdf_table(["Metric", "Value", "Unit", "FY"], lpg_rows, [doc.width * .35, doc.width * .18, doc.width * .30, doc.width * .17]))
+        if not state_top.empty:
+            story.append(Spacer(1, 7))
+            story.append(para(f"Top state/UT total POL sales · {state_latest_fy} · TMT", "PTSubsection"))
+            story.append(pdf_table(["State / UT", "Sales (TMT)"], [(r["State"], fmt_num(r["Sales_TMT"], 1)) for _, r in state_top.iterrows()], [doc.width * .65, doc.width * .35]))
+
+        story.append(PageBreak())
+        # PAGE 6: Insights and methodology
+        add_section(story, "Automated market insights", "Rule-based observations calculated from the currently applied DGCIS filters.")
+        insight_rows = []
+        if not commodity_movers.empty:
+            commodity_gains = commodity_movers[commodity_movers["Change"] > 0].sort_values("Change", ascending=False).head(3)
+            commodity_declines = commodity_movers[commodity_movers["Change"] < 0].sort_values("Change", ascending=True).head(3)
+            for _, row in commodity_gains.iterrows():
+                insight_rows.append(("Commodity increase", str(row["Commodity"]), money_mn(row["Change"]), pct(row["YoY"])))
+            for _, row in commodity_declines.iterrows():
+                insight_rows.append(("Commodity decline", str(row["Commodity"]), money_mn(row["Change"]), pct(row["YoY"])))
+        if not partner_movers.empty:
+            growth_partners = partner_movers.dropna(subset=["YoY"])
+            growth_partners = growth_partners[growth_partners["YoY"] > 0].sort_values("YoY", ascending=False).head(3)
+            for _, row in growth_partners.iterrows():
+                insight_rows.append(("Partner growth", str(row["DisplayCountry"]), money_mn(row["Change"]), pct(row["YoY"])))
+        story.append(pdf_table(["Signal", "Entity", "Value change", "YoY"], insight_rows or [("No comparable signals", "—", "—", "—")], [doc.width * .23, doc.width * .34, doc.width * .22, doc.width * .21]))
+        story.append(Spacer(1, 9))
+        add_section(story, "Sources and methodology")
+        source_notes = [
+            "DGCIS: monthly trade values from the file loaded in this application. Monetary values are US dollars in millions in the source schema.",
+            "Year-on-year comparisons use the same selected calendar months in the selected year and prior year. Movement rankings compare only entities observed in both periods; no missing baseline is interpreted as zero.",
+            "World Bank: Commodity Markets Pink Sheet, Monthly Prices worksheet. Benchmark price units are retained from the source; latest values are cut off at the last selected DGCIS month.",
+            "PPAC monthly consumption: thousand metric tonnes. PPAC Ready Reckoner annual consumption: million metric tonnes by financial year. LPG marketing and state sales retain their source units.",
+            "PPAC observations are shown at their actual reporting frequency. No annual-to-monthly interpolation, price conversion, or causal attribution is performed.",
+            "Trade-flow labels are shown as loaded. When multiple directions are included, recorded value is combined value, not a net trade balance.",
+            "Partner-market rankings exclude aggregate and unspecified labels. State rankings use the source state/UT rows and exclude regional subtotal rows where present.",
+        ]
+        for note in source_notes:
+            story.append(Paragraph("• " + escape(note), styles["PTSmall"]))
+    else:
+        # PAGE 2: Commodity and partner overview
+        story.append(PageBreak())
+        add_section(story, "Commodity and partner-market performance", "Top entities by current recorded value; YoY values are included only where comparable prior-period data exists.")
+        commodity_rows = []
+        for _, row in commodity_current.head(8).iterrows():
+            mover = commodity_movers[commodity_movers["Commodity"] == row["Commodity"]]
+            previous = mover.iloc[0]["Prior"] if not mover.empty else np.nan
+            growth = mover.iloc[0]["YoY"] if not mover.empty else np.nan
+            commodity_rows.append((str(row["Commodity"]), money_mn(row["Value_USD_Mn"]), money_mn(previous), pct(growth)))
+        story.append(para("Commodity performance", "PTSubsection"))
+        story.append(_PTPDFBarChart(Flowable, "Top commodities · current recorded value", [(r[0], float(commodity_current.iloc[i]["Value_USD_Mn"])) for i, r in enumerate(commodity_rows[:5])], "M").as_flowable())
+        story.append(pdf_table(["Commodity", "Current value", "Prior value", "YoY"], commodity_rows or [("Not available", "—", "—", "—")], [doc.width * .37, doc.width * .22, doc.width * .22, doc.width * .19]))
+        story.append(Spacer(1, 10))
+        partner_rows = []
+        for _, row in partner_current.head(8).iterrows():
+            mover = partner_movers[partner_movers["DisplayCountry"] == row["DisplayCountry"]]
+            previous = mover.iloc[0]["Prior"] if not mover.empty else np.nan
+            growth = mover.iloc[0]["YoY"] if not mover.empty else np.nan
+            partner_rows.append((str(row["DisplayCountry"]), money_mn(row["Value_USD_Mn"]), money_mn(previous), pct(growth)))
+        story.append(para("Partner-market performance", "PTSubsection"))
+        story.append(pdf_table(["Partner market", "Current value", "Prior value", "YoY"], partner_rows or [("Not available", "—", "—", "—")], [doc.width * .37, doc.width * .22, doc.width * .22, doc.width * .19]))
+
+        # PAGE 3: Price and domestic context
+        story.append(PageBreak())
+        add_section(story, "Price and domestic fundamentals", "Latest available source observations within each source's actual coverage. Units and reporting frequency are retained.")
+        if price_chart_series:
+            story.append(_PTPDFLineChart(Flowable, "Crude benchmarks · last 36 available months", price_chart_series, "USD/barrel").as_flowable())
+            story.append(Spacer(1, 5))
+            story.append(pdf_table(["Benchmark", "Month", "Price", "Unit", "MoM", "YoY"], price_summary_rows or [("—", "—", "—", "—", "—", "—")], [doc.width * x for x in [.22, .15, .13, .18, .16, .16]]))
+        else:
+            story.append(para("World Bank monthly benchmark prices are unavailable for this reporting cut-off.", "PTBody"))
+        story.append(Spacer(1, 9))
+        if not ppac_monthly_top.empty:
+            story.append(para(f"PPAC monthly consumption · latest source month {ppac_monthly_latest_date:%b %Y} · TMT", "PTSubsection"))
+            story.append(pdf_table(["Product", "Quantity (TMT)"], [(r["Product"], fmt_num(r["Quantity"], 1)) for _, r in ppac_monthly_top.head(5).iterrows()], [doc.width * .65, doc.width * .35]))
+        else:
+            story.append(para("PPAC monthly consumption data is unavailable.", "PTBody"))
+        if not ppac_annual_top.empty:
+            story.append(Spacer(1, 8))
+            story.append(para(f"PPAC annual consumption · {annual_fy} · MMT", "PTSubsection"))
+            story.append(pdf_table(["Product", "Consumption (MMT)"], [(r["Product"], fmt_num(r["Consumption"], 2)) for _, r in ppac_annual_top.head(5).iterrows()], [doc.width * .65, doc.width * .35]))
+        story.append(Spacer(1, 9))
+        story.append(para("Interpretation note: World Bank prices are nominal USD benchmarks. DGCIS trade values are monetary flows; PPAC consumption is a physical quantity. These measures are presented as context and are not added together or treated as causal explanations.", "PTSmall"))
+
+    def draw_page(canvas, document):
+        canvas.saveState()
+        page_w, page_h = A4
+        canvas.setFillColor(navy)
+        canvas.rect(0, page_h - 8 * mm, page_w, 8 * mm, stroke=0, fill=1)
+        canvas.setFillColor(white)
+        canvas.setFont("Helvetica-Bold", 7.5)
+        canvas.drawString(15 * mm, page_h - 5.4 * mm, "PETROTRADE INTELLIGENCE")
+        canvas.setFillColor(muted)
+        canvas.setStrokeColor(colors.HexColor("#D8E0EA"))
+        canvas.setLineWidth(0.5)
+        canvas.line(15 * mm, 12 * mm, page_w - 15 * mm, 12 * mm)
+        canvas.setFont("Helvetica", 7)
+        canvas.drawString(15 * mm, 7.5 * mm, "DGCIS · PPAC · World Bank Pink Sheet | Source-based analytical report")
+        canvas.drawRightString(page_w - 15 * mm, 7.5 * mm, f"Page {document.page}")
+        canvas.restoreState()
+
+    doc.build(story, onFirstPage=draw_page, onLaterPages=draw_page)
+    output.seek(0)
+    return output.getvalue()
+
+
+# =============================================================================
 # Landing / welcome page (shown before the analytics workspace)
 # COMMIT 21: redesigned as a compact product entry point with direct navigation.
 # =============================================================================
@@ -1949,6 +2605,11 @@ FEATURE_GUIDES = {
         ("Trade-value context", "Compares the selected benchmark with DGCIS recorded trade value by month using separate axes. This is descriptive and does not establish causation."),
         ("PPAC consumption context", "Shows monthly product consumption and annual financial-year consumption separately. The two frequencies and their units are not mixed."),
     ],
+    "Executive Reports": [
+        ("Executive PDF report", "Generates a concise 3-page PDF using the currently applied DGCIS filters, top commodity and partner-market performance, and available price/domestic context."),
+        ("Detailed PDF report", "Generates a 6-page report with separate commodity, partner, global-price, domestic-fundamentals, insights and methodology sections."),
+        ("Source availability", "Optional PPAC and World Bank sections are included only when their processed files are available. Their units and reporting frequencies remain separate."),
+    ],
     "Domestic Fundamentals": [
         ("Annual product consumption", "Tracks PPAC Table 6.1 consumption by product across financial years. Values are in million metric tonnes and are not interpolated into monthly figures."),
         ("Monthly product consumption", "Shows the separate PPAC monthly CSV series by product in thousand metric tonnes. The uploaded monthly file covers April 2020 to August 2023."),
@@ -1993,6 +2654,7 @@ PAGE_DESCRIPTIONS = {
     "Anomaly Monitor": "Detect unusual monthly movements against each entity's trailing history.",
     "Price Intelligence": "Explore global crude benchmarks alongside India's recorded trade and petroleum consumption context.",
     "Domestic Fundamentals": "Explore domestic petroleum consumption, LPG marketing and state-wise sales from PPAC.",
+    "Executive Reports": "Generate a filter-aware executive or detailed PDF report from the current dashboard analysis.",
     "Data & methodology": "Inspect the source records, calculations, definitions and limitations.",
 }
 workspace_description = PAGE_DESCRIPTIONS.get(workspace_page_for_header, "Explore the selected trade records and analytical views.")
@@ -2021,6 +2683,7 @@ NAV_ITEMS = [
     ("Partner markets", "◎ Markets", "Explore partner-country rankings and trends"),
     ("Price Intelligence", "◉ Prices", "Explore global crude benchmarks and domestic context"),
     ("Domestic Fundamentals", "⛽ Domestic", "Explore PPAC consumption, LPG and state-wise sales"),
+    ("Executive Reports", "▣ Reports", "Generate a 3-page executive or 6-page detailed PDF report"),
     ("Anomaly Monitor", "⌁ Anomalies", "Detect unusual monthly movements against historical baselines"),
     ("Data & methodology", "≡ Methods", "Inspect records, calculations and limitations"),
 ]
@@ -2036,7 +2699,7 @@ st.markdown(
     "<span class='navbar-hint'>Select a section to explore the data</span></div>",
     unsafe_allow_html=True,
 )
-nav_weights = [0.62, 0.72, 0.92, 0.80, 0.94, 0.72, 0.90, 0.70, 0.86, 0.86, 0.90, 0.76]
+nav_weights = [0.58, 0.68, 0.88, 0.76, 0.90, 0.68, 0.86, 0.66, 0.82, 0.82, 0.88, 0.86, 0.74]
 nav_columns = st.columns(nav_weights, gap="small")
 for nav_col, (target_page, nav_label, nav_help) in zip(nav_columns, NAV_ITEMS):
     with nav_col:
@@ -6642,6 +7305,148 @@ def render_data_methodology_fragment():
 
 
 
+
+
+# =============================================================================
+# COMMIT 30: EXECUTIVE TRADE REPORT PAGE
+# =============================================================================
+def _load_optional_report_csv(path):
+    """Load an optional processed report dataset quietly; missing files stay optional."""
+    if not path.exists():
+        return pd.DataFrame()
+    try:
+        stat = path.stat()
+        return load_external_csv(str(path), stat.st_mtime_ns, stat.st_size)
+    except Exception as exc:
+        st.warning(f"An optional report dataset could not be loaded ({path.name}): {exc}")
+        return pd.DataFrame()
+
+
+@st.fragment
+def render_executive_reports_fragment():
+    section(
+        "REPORTING / PDF EXPORT",
+        "Create an executive trade intelligence report",
+        "Generate a source-based PDF from the currently applied global filters. The report is created only when you request it, so it does not add work to normal dashboard navigation.",
+    )
+    st.markdown(
+        "<div class='info-panel'><b>Report scope:</b> the DGCIS section follows the currently applied reporting year, selected months, HS chapters and partner-market filter. World Bank prices are cut off at the latest selected DGCIS month. PPAC monthly and annual observations are shown at their own source frequencies and are not interpolated.</div>",
+        unsafe_allow_html=True,
+    )
+
+    mode = st.radio(
+        "Choose report depth",
+        ["Executive summary · 3 pages", "Detailed report · 6 pages"],
+        horizontal=True,
+        key="executive_report_mode_commit30",
+    )
+    mode_key = "Detailed report" if mode.startswith("Detailed") else "Executive summary"
+
+    report_metadata = {
+        "generated_on": pd.Timestamp.now().strftime("%d %b %Y"),
+        "selected_year": int(selected_year),
+        "prior_year": int(prior_year),
+        "period_label": period_label,
+        "prior_period_label": f"Same selected months · {prior_year}",
+        "month_labels": ", ".join(month_labels),
+        "categories": ", ".join(selected_categories),
+        "commodities": ", ".join(selected_commodities),
+        "market": selected_market,
+        "flows": ", ".join(available_flows),
+        "flow_status": flow_status_label,
+        "current_total_mn": float(current_total_mn),
+        "prior_total_mn": float(prior_total_mn) if pd.notna(prior_total_mn) else None,
+        "yoy_total": float(yoy_total) if pd.notna(yoy_total) else None,
+        "record_count": int(len(current)),
+        "report_cutoff": current["Date"].max().strftime("%Y-%m-%d") if not current.empty else None,
+    }
+    scope_fingerprint = hashlib.sha256(
+        repr((trade_metadata_signature, tuple(selected_commodities), tuple(selected_categories),
+              selected_market, int(selected_year), tuple(months_present), mode_key)).encode("utf-8")
+    ).hexdigest()
+
+    status_cols = st.columns(3, gap="medium")
+    status_cols[0].metric("DGCIS TRADE DATA", "Available", f"{len(current):,} current-period rows")
+    status_cols[1].metric("WORLD BANK PRICES", "Optional", "Loaded when the processed file exists")
+    status_cols[2].metric("PPAC CONTEXT", "Optional", "Consumption, LPG and state data when available")
+
+    st.markdown("#### Included in the report")
+    if mode_key == "Executive summary":
+        st.markdown("- Executive summary and applied filter scope\n- Commodity and partner-market performance\n- Global crude-price and domestic petroleum context\n- Source and interpretation notes")
+    else:
+        st.markdown("- Executive summary and applied filter scope\n- Commodity performance and comparable movements\n- Partner-market performance and comparable movements\n- Crude benchmark history and latest price changes\n- PPAC monthly/annual consumption, LPG and state sales context\n- Automated observations, sources and methodology")
+
+    generate_col, info_col = st.columns([1.1, 2.4], gap="large")
+    with generate_col:
+        generate_clicked = st.button(
+            "Generate PDF report",
+            type="primary",
+            use_container_width=True,
+            key="generate_executive_pdf_commit30",
+        )
+    with info_col:
+        st.caption("PDF creation runs only after you click Generate. If a source is unavailable, its section is labelled as unavailable rather than filled with assumed values.")
+
+    if generate_clicked:
+        with st.spinner("Preparing filtered analysis and building your PDF report..."):
+            price_frame = pd.DataFrame()
+            if WORLD_BANK_PRICE_FILE.exists():
+                try:
+                    stat = WORLD_BANK_PRICE_FILE.stat()
+                    price_frame = load_prepared_price_csv(
+                        str(WORLD_BANK_PRICE_FILE), stat.st_mtime_ns, stat.st_size
+                    )
+                    price_frame = price_frame[
+                        price_frame["Commodity"].isin([
+                            "Crude oil, average", "Crude oil, Brent", "Crude oil, Dubai", "Crude oil, WTI"
+                        ])
+                    ].copy()
+                except Exception as exc:
+                    st.warning(f"World Bank price context could not be loaded: {exc}")
+                    price_frame = pd.DataFrame()
+
+            ppac_monthly_report = _load_optional_report_csv(PPAC_MONTHLY_FILE)
+            ppac_annual_report = _load_optional_report_csv(PPAC_ANNUAL_FILE)
+            ppac_lpg_report = _load_optional_report_csv(PPAC_LPG_FILE)
+            ppac_state_report = _load_optional_report_csv(PPAC_STATE_ANNUAL_FILE)
+
+            try:
+                pdf_bytes = build_executive_trade_pdf(
+                    current,
+                    prior,
+                    price_frame,
+                    ppac_monthly_report,
+                    ppac_annual_report,
+                    ppac_lpg_report,
+                    ppac_state_report,
+                    report_metadata,
+                    mode_key,
+                )
+                st.session_state["_executive_report_pdf_commit30"] = {
+                    "scope": scope_fingerprint,
+                    "mode": mode_key,
+                    "bytes": pdf_bytes,
+                    "filename": f"PetroTrade_{mode_key.replace(' ', '_')}_{selected_year}.pdf",
+                }
+                st.success("Your PDF report is ready.")
+            except Exception as exc:
+                st.error(f"The PDF report could not be generated: {exc}")
+
+    cached_report = st.session_state.get("_executive_report_pdf_commit30")
+    if cached_report and cached_report.get("scope") == scope_fingerprint:
+        st.download_button(
+            "Download PDF report",
+            data=cached_report["bytes"],
+            file_name=cached_report["filename"],
+            mime="application/pdf",
+            type="primary",
+            use_container_width=True,
+            key="download_executive_pdf_commit30",
+        )
+        st.caption(f"Prepared {cached_report['mode']} · {len(cached_report['bytes']):,} bytes. Changing the applied global filters requires generating a new report.")
+    elif cached_report:
+        st.info("The applied report filters have changed. Generate a fresh PDF to replace the previous report.")
+
 # =============================================================================
 # PAGE 1: OVERVIEW
 # =============================================================================
@@ -6665,6 +7470,8 @@ elif page == "Imports vs exports":
     render_imports_vs_exports_fragment()
 elif page == "Partner markets":
     render_partner_markets_fragment()
+elif page == "Executive Reports":
+    render_executive_reports_fragment()
 else:
     render_data_methodology_fragment()
 
