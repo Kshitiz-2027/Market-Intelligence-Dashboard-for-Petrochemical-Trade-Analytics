@@ -2,6 +2,7 @@ from pathlib import Path
 from io import BytesIO
 import html
 import hashlib
+import json
 import re
 
 import numpy as np
@@ -2629,6 +2630,13 @@ FEATURE_GUIDES = {
         ("Exports", "Downloads filtered records and analytical summaries for further review outside the dashboard."),
         ("Calculation notes", "Documents the transformation, units, comparison rules and limitations used by the dashboard."),
     ],
+    "Data Quality Center": [
+        ("Source inventory", "Shows which DGCIS, PPAC and World Bank files are available, their record counts, sizes and coverage where identifiable."),
+        ("Schema validation", "Checks required identifiers, period fields and numeric measures against the expected source structure."),
+        ("Duplicate and missing-value checks", "Flags repeated observation keys, missing required fields and missing numeric values without changing the raw files."),
+        ("Coverage and value checks", "Finds gaps in monthly reporting periods, invalid numeric cells and negative values that may need source review."),
+        ("Validation exports", "Downloads the audit results as CSV or JSON so data-quality findings can be documented or reviewed separately."),
+    ],
 }
 
 def render_feature_guide(active_page):
@@ -2655,6 +2663,7 @@ PAGE_DESCRIPTIONS = {
     "Price Intelligence": "Explore global crude benchmarks alongside India's recorded trade and petroleum consumption context.",
     "Domestic Fundamentals": "Explore domestic petroleum consumption, LPG marketing and state-wise sales from PPAC.",
     "Executive Reports": "Generate a filter-aware executive or detailed PDF report from the current dashboard analysis.",
+    "Data Quality Center": "Validate DGCIS, PPAC and World Bank source data, coverage and consistency.",
     "Data & methodology": "Inspect the source records, calculations, definitions and limitations.",
 }
 workspace_description = PAGE_DESCRIPTIONS.get(workspace_page_for_header, "Explore the selected trade records and analytical views.")
@@ -2685,6 +2694,7 @@ NAV_ITEMS = [
     ("Domestic Fundamentals", "⛽ Domestic", "Explore PPAC consumption, LPG and state-wise sales"),
     ("Executive Reports", "▣ Reports", "Generate a 3-page executive or 6-page detailed PDF report"),
     ("Anomaly Monitor", "⌁ Anomalies", "Detect unusual monthly movements against historical baselines"),
+    ("Data Quality Center", "✧ Data quality", "Validate source files, completeness and consistency"),
     ("Data & methodology", "≡ Methods", "Inspect records, calculations and limitations"),
 ]
 
@@ -2699,7 +2709,7 @@ st.markdown(
     "<span class='navbar-hint'>Select a section to explore the data</span></div>",
     unsafe_allow_html=True,
 )
-nav_weights = [0.58, 0.68, 0.88, 0.76, 0.90, 0.68, 0.86, 0.66, 0.82, 0.82, 0.88, 0.86, 0.74]
+nav_weights = [0.56, 0.66, 0.84, 0.72, 0.86, 0.66, 0.82, 0.64, 0.78, 0.78, 0.84, 0.80, 0.84, 0.72]
 nav_columns = st.columns(nav_weights, gap="small")
 for nav_col, (target_page, nav_label, nav_help) in zip(nav_columns, NAV_ITEMS):
     with nav_col:
@@ -7448,6 +7458,371 @@ def render_executive_reports_fragment():
         st.info("The applied report filters have changed. Generate a fresh PDF to replace the previous report.")
 
 # =============================================================================
+# COMMIT 31: DATA QUALITY & VALIDATION CENTER
+# =============================================================================
+def _quality_check(check_rows, source, check, status, detail, affected=0):
+    check_rows.append({
+        "Source": source,
+        "Check": check,
+        "Status": status,
+        "Affected records / cells": int(affected) if affected is not None else 0,
+        "Details": str(detail),
+    })
+
+
+def _quality_audit_dgcis_bytes(payload, source_label):
+    """Audit the raw, wide DGCIS CSV before parser transformations discard blanks."""
+    checks = []
+    info = {"Source": source_label, "Status": "Available", "Records": 0, "Coverage": "—", "Size (MB)": round(len(payload) / (1024 ** 2), 2)}
+    try:
+        raw = pd.read_csv(BytesIO(payload), low_memory=False)
+        raw.columns = raw.columns.astype(str).str.strip()
+        info["Records"] = len(raw)
+        required = ["HS Code", "HS Description", "Country Name"]
+        missing_columns = [column for column in required if column not in raw.columns]
+        if missing_columns:
+            _quality_check(checks, source_label, "Required columns", "Fail", "Missing: " + ", ".join(missing_columns), len(missing_columns))
+            info["Status"] = "Schema issue"
+            return checks, info
+        _quality_check(checks, source_label, "Required columns", "Pass", "All required DGCIS identifier columns are present.")
+
+        month_columns = [column for column in raw.columns if MONTH_RE.match(column)]
+        if not month_columns:
+            _quality_check(checks, source_label, "Monthly value columns", "Fail", "No columns matching Month-Year_USD_Mn were found.", 1)
+            info["Status"] = "Schema issue"
+            return checks, info
+        _quality_check(checks, source_label, "Monthly value columns", "Pass", f"Found {len(month_columns)} monthly USD_Mn columns.")
+
+        missing_ids = int(raw[required].isna().sum().sum())
+        _quality_check(
+            checks, source_label, "Missing identifiers",
+            "Review" if missing_ids else "Pass",
+            f"Missing cells across HS Code, HS Description and Country Name: {missing_ids:,}.", missing_ids,
+        )
+
+        hs_numeric = pd.to_numeric(raw["HS Code"], errors="coerce")
+        invalid_hs = int(hs_numeric.isna().sum())
+        _quality_check(
+            checks, source_label, "Numeric HS codes",
+            "Review" if invalid_hs else "Pass",
+            f"Rows with blank or non-numeric HS Code: {invalid_hs:,}.", invalid_hs,
+        )
+
+        exact_duplicates = int(raw.duplicated().sum())
+        _quality_check(
+            checks, source_label, "Exact duplicate rows",
+            "Review" if exact_duplicates else "Pass",
+            f"Fully duplicated raw rows: {exact_duplicates:,}.", exact_duplicates,
+        )
+        pair_duplicates = int(raw.duplicated(subset=["HS Code", "Country Name"], keep=False).sum())
+        _quality_check(
+            checks, source_label, "Repeated HS-code / country pairs",
+            "Review" if pair_duplicates else "Pass",
+            f"Rows sharing an HS Code and Country Name combination: {pair_duplicates:,}. Review these as potential repeats; they are not automatically deleted.", pair_duplicates,
+        )
+
+        month_values = raw[month_columns].copy()
+        text_values = month_values.astype(str).apply(lambda col: col.str.strip())
+        blank_mask = month_values.isna() | text_values.isin(["", "nan", "None"])
+        numeric_values = month_values.apply(
+            lambda col: pd.to_numeric(col.astype(str).str.replace(",", "", regex=False).replace({"": np.nan, "nan": np.nan, "None": np.nan}), errors="coerce")
+        )
+        invalid_numeric = int((~blank_mask & numeric_values.isna()).sum().sum())
+        missing_numeric = int(blank_mask.sum().sum())
+        negative_values = int((numeric_values < 0).sum().sum())
+        _quality_check(
+            checks, source_label, "Unparseable monthly values",
+            "Review" if invalid_numeric else "Pass",
+            f"Non-blank monthly cells that could not be parsed as numbers: {invalid_numeric:,}.", invalid_numeric,
+        )
+        _quality_check(
+            checks, source_label, "Blank monthly values",
+            "Review" if missing_numeric else "Pass",
+            f"Blank monthly value cells: {missing_numeric:,}. Blank cells are not treated as zero trade.", missing_numeric,
+        )
+        _quality_check(
+            checks, source_label, "Negative trade values",
+            "Review" if negative_values else "Pass",
+            f"Negative monthly USD_Mn cells: {negative_values:,}. Check source conventions before interpreting them.", negative_values,
+        )
+
+        periods = []
+        for column in month_columns:
+            period_label = column.replace("_USD_Mn", "")
+            period = pd.to_datetime(period_label, format="%B-%Y", errors="coerce")
+            if pd.notna(period):
+                periods.append(period.to_period("M"))
+        unique_periods = sorted(set(periods))
+        gap_count = 0
+        if unique_periods:
+            expected_periods = pd.period_range(unique_periods[0], unique_periods[-1], freq="M")
+            gap_count = len(set(expected_periods) - set(unique_periods))
+            info["Coverage"] = f"{unique_periods[0]} to {unique_periods[-1]} ({len(unique_periods)} months)"
+        _quality_check(
+            checks, source_label, "Monthly period continuity",
+            "Review" if gap_count else "Pass",
+            f"Missing month columns inside the first-to-last period range: {gap_count}.", gap_count,
+        )
+    except Exception as exc:
+        info["Status"] = "Read error"
+        _quality_check(checks, source_label, "File readability", "Fail", f"Could not audit source CSV: {exc}", 1)
+    return checks, info
+
+
+@st.cache_data(show_spinner=False, max_entries=24)
+def _quality_read_processed_csv(file_path, modified_ns, file_size):
+    return pd.read_csv(file_path, low_memory=False)
+
+
+def _quality_audit_processed_frame(frame, source_label, required_columns, key_columns, numeric_column=None, date_column=None):
+    checks = []
+    missing_columns = [column for column in required_columns if column not in frame.columns]
+    if missing_columns:
+        _quality_check(checks, source_label, "Required schema", "Fail", "Missing columns: " + ", ".join(missing_columns), len(missing_columns))
+        return checks
+    _quality_check(checks, source_label, "Required schema", "Pass", "All expected columns are present.")
+
+    missing_key_cells = int(frame[key_columns].isna().sum().sum())
+    _quality_check(
+        checks, source_label, "Missing key fields",
+        "Review" if missing_key_cells else "Pass",
+        f"Missing cells across key fields {', '.join(key_columns)}: {missing_key_cells:,}.", missing_key_cells,
+    )
+    duplicate_keys = int(frame.duplicated(subset=key_columns).sum())
+    _quality_check(
+        checks, source_label, "Duplicate observation keys",
+        "Review" if duplicate_keys else "Pass",
+        f"Repeated keys ({', '.join(key_columns)}): {duplicate_keys:,}.", duplicate_keys,
+    )
+
+    if numeric_column and numeric_column in frame.columns:
+        numeric = pd.to_numeric(frame[numeric_column], errors="coerce")
+        invalid = int((frame[numeric_column].notna() & numeric.isna()).sum())
+        missing = int(frame[numeric_column].isna().sum())
+        negative = int((numeric < 0).sum())
+        _quality_check(
+            checks, source_label, f"Numeric validity · {numeric_column}",
+            "Review" if invalid or missing else "Pass",
+            f"Unparseable: {invalid:,}; missing: {missing:,}.", invalid + missing,
+        )
+        _quality_check(
+            checks, source_label, f"Non-negative values · {numeric_column}",
+            "Review" if negative else "Pass",
+            f"Negative values: {negative:,}. Verify against source definitions if present.", negative,
+        )
+
+    if date_column and date_column in frame.columns:
+        parsed_dates = pd.to_datetime(frame[date_column], errors="coerce")
+        invalid_dates = int(parsed_dates.isna().sum())
+        _quality_check(
+            checks, source_label, "Date parsing",
+            "Review" if invalid_dates else "Pass",
+            f"Missing or unparseable dates: {invalid_dates:,}.", invalid_dates,
+        )
+        valid_periods = parsed_dates.dropna().dt.to_period("M").drop_duplicates().sort_values()
+        if len(valid_periods) > 1:
+            expected = pd.period_range(valid_periods.iloc[0], valid_periods.iloc[-1], freq="M")
+            gaps = len(set(expected) - set(valid_periods))
+            _quality_check(
+                checks, source_label, "Monthly coverage continuity",
+                "Review" if gaps else "Pass",
+                f"Missing calendar months across the dataset's overall coverage: {gaps}. This is a dataset-level check, not a requirement that every commodity has an observation each month.", gaps,
+            )
+    return checks
+
+
+@st.fragment
+def render_data_quality_center_fragment():
+    section(
+        "DATA GOVERNANCE / VALIDATION CENTER",
+        "Can the underlying data be trusted for analysis?",
+        "Review source availability, schema consistency, duplicate observations, missing values, numeric validity and reporting-period coverage across DGCIS, PPAC and World Bank data.",
+    )
+    st.markdown(
+        "<div class='info-panel'><b>How to read this page:</b> checks identify records or cells that deserve review; they do not automatically alter source files. A warning is not necessarily an error—for example, some World Bank series begin later than others, and blank trade values are not assumed to be zero.</div>",
+        unsafe_allow_html=True,
+    )
+
+    check_rows = []
+    inventory_rows = []
+
+    # Audit the actual raw DGCIS inputs before parsing and filtering.
+    dg_sources = [
+        ("Primary DGCIS source", base_bytes),
+        ("Additional imports source", import_bytes),
+        ("Additional exports source", export_bytes),
+    ]
+    for label, payload in dg_sources:
+        if payload is None:
+            inventory_rows.append({"Source": label, "Status": "Not connected", "Records": 0, "Coverage": "—", "Size (MB)": 0.0})
+            continue
+        source_checks, source_info = _quality_audit_dgcis_bytes(payload, label)
+        check_rows.extend(source_checks)
+        inventory_rows.append(source_info)
+
+    # Audit all processed external sources using their own natural observation keys.
+    processed_sources = [
+        ("PPAC monthly consumption", PPAC_MONTHLY_FILE, ["Date", "Year", "MonthNum", "Product", "Quantity", "Unit"], ["Date", "Product"], "Quantity", "Date"),
+        ("PPAC annual consumption", PPAC_ANNUAL_FILE, ["FinancialYear", "Product", "Consumption", "Unit"], ["FinancialYear", "Product"], "Consumption", None),
+        ("PPAC LPG marketing", PPAC_LPG_FILE, ["FinancialYear", "Metric", "Value", "Unit"], ["FinancialYear", "Metric"], "Value", None),
+        ("PPAC state product sales", PPAC_STATE_PRODUCT_FILE, ["FinancialYear", "State", "Product", "Sales_TMT", "Unit"], ["FinancialYear", "State", "Product"], "Sales_TMT", None),
+        ("PPAC state annual sales", PPAC_STATE_ANNUAL_FILE, ["FinancialYear", "State", "Sales_TMT", "Unit"], ["FinancialYear", "State"], "Sales_TMT", None),
+        ("World Bank monthly prices", WORLD_BANK_PRICE_FILE, ["Date", "Commodity", "Price", "Unit"], ["Date", "Commodity"], "Price", "Date"),
+    ]
+
+    for label, path, required, keys, numeric_col, date_col in processed_sources:
+        relative_path = str(path.relative_to(PROJECT_DIR))
+        if not path.exists():
+            inventory_rows.append({"Source": label, "Status": "Not available", "Records": 0, "Coverage": "—", "Size (MB)": 0.0, "Path": relative_path})
+            continue
+        try:
+            stat = path.stat()
+            frame = _quality_read_processed_csv(str(path), stat.st_mtime_ns, stat.st_size)
+            source_checks = _quality_audit_processed_frame(
+                frame, label, required, keys, numeric_col, date_col
+            )
+            check_rows.extend(source_checks)
+            coverage = "—"
+            if date_col and date_col in frame.columns:
+                dates = pd.to_datetime(frame[date_col], errors="coerce").dropna()
+                if not dates.empty:
+                    coverage = f"{dates.min():%Y-%m} to {dates.max():%Y-%m}"
+            elif "FinancialYear" in frame.columns and frame["FinancialYear"].notna().any():
+                fy = frame["FinancialYear"].dropna().astype(str)
+                coverage = f"{fy.min()} to {fy.max()}"
+            inventory_rows.append({
+                "Source": label, "Status": "Available", "Records": len(frame),
+                "Coverage": coverage, "Size (MB)": round(stat.st_size / (1024 ** 2), 2),
+                "Path": relative_path,
+            })
+        except Exception as exc:
+            inventory_rows.append({
+                "Source": label, "Status": "Read error", "Records": 0,
+                "Coverage": "—", "Size (MB)": round(path.stat().st_size / (1024 ** 2), 2),
+                "Path": relative_path,
+            })
+            _quality_check(check_rows, label, "File readability", "Fail", str(exc), 1)
+
+    # Also assess the parsed DGCIS dataset currently used by the dashboard.
+    parsed_duplicates = int(data.duplicated().sum())
+    parsed_negative = int((pd.to_numeric(data["Value_USD_Mn"], errors="coerce") < 0).sum())
+    _quality_check(
+        check_rows, "Parsed DGCIS records", "Exact duplicate parsed rows",
+        "Review" if parsed_duplicates else "Pass",
+        f"Fully duplicated parsed trade observations: {parsed_duplicates:,}.", parsed_duplicates,
+    )
+    _quality_check(
+        check_rows, "Parsed DGCIS records", "Negative parsed trade values",
+        "Review" if parsed_negative else "Pass",
+        f"Negative parsed USD_Mn observations: {parsed_negative:,}.", parsed_negative,
+    )
+    missing_required_parsed = int(data[["HS Code", "HS Description", "Country Name", "Date", "Value_USD_Mn"]].isna().sum().sum())
+    _quality_check(
+        check_rows, "Parsed DGCIS records", "Missing required parsed fields",
+        "Review" if missing_required_parsed else "Pass",
+        f"Missing cells across HS identifiers, date and value: {missing_required_parsed:,}.", missing_required_parsed,
+    )
+
+    checks_df = pd.DataFrame(check_rows)
+    inventory_df = pd.DataFrame(inventory_rows)
+    pass_count = int((checks_df["Status"] == "Pass").sum()) if not checks_df.empty else 0
+    review_count = int((checks_df["Status"] == "Review").sum()) if not checks_df.empty else 0
+    fail_count = int((checks_df["Status"] == "Fail").sum()) if not checks_df.empty else 0
+    available_count = int(inventory_df["Status"].isin(["Available"]).sum()) if not inventory_df.empty else 0
+    not_available_count = int(inventory_df["Status"].isin(["Not available", "Not connected"]).sum()) if not inventory_df.empty else 0
+
+    kpi_cols = st.columns(4, gap="medium")
+    with kpi_cols[0]:
+        kpi_card("SOURCES AVAILABLE", f"{available_count:,}", "Connected local source files", TEAL)
+    with kpi_cols[1]:
+        kpi_card("CHECKS PASSED", f"{pass_count:,}", "No issue detected by the check", GREEN)
+    with kpi_cols[2]:
+        kpi_card("NEEDS REVIEW", f"{review_count:,}", "Warnings requiring interpretation", "#F2B84B")
+    with kpi_cols[3]:
+        kpi_card("FAILED CHECKS", f"{fail_count:,}", "Schema or file-read failures", RED)
+
+    st.markdown("#### Source inventory")
+    st.dataframe(inventory_df, use_container_width=True, hide_index=True)
+    if not_available_count:
+        st.caption(f"{not_available_count} optional source file(s) are not connected. They are not counted as failed checks.")
+
+    st.markdown("#### Validation results")
+    if checks_df.empty:
+        st.info("No validation checks could be run. Connect at least the primary DGCIS source.")
+    else:
+        status_filter = st.multiselect(
+            "Filter checks by status",
+            ["Fail", "Review", "Pass"],
+            default=["Fail", "Review", "Pass"],
+            key="quality_status_filter_commit31",
+        )
+        visible_checks = checks_df[checks_df["Status"].isin(status_filter)].copy()
+        status_order = {"Fail": 0, "Review": 1, "Pass": 2}
+        visible_checks["_order"] = visible_checks["Status"].map(status_order)
+        visible_checks = visible_checks.sort_values(["_order", "Source", "Check"]).drop(columns="_order")
+        st.dataframe(
+            visible_checks,
+            use_container_width=True,
+            hide_index=True,
+            height=min(620, max(220, 43 * len(visible_checks) + 42)),
+            column_config={
+                "Affected records / cells": st.column_config.NumberColumn(format="%d"),
+            },
+        )
+
+        issue_rows = checks_df[checks_df["Status"].isin(["Review", "Fail"])]
+        if issue_rows.empty:
+            st.success("All executed checks passed. This is a validation snapshot, not a guarantee that every source value is correct.")
+        else:
+            st.warning(f"{len(issue_rows):,} check(s) need review. Inspect the details and compare them with the original source documentation before changing data.")
+
+        report_payload = {
+            "project": "PetroTrade Intelligence",
+            "report_type": "Read-only data quality audit",
+            "checks": checks_df.replace({np.nan: None}).to_dict(orient="records"),
+            "source_inventory": inventory_df.replace({np.nan: None}).to_dict(orient="records"),
+            "summary": {
+                "sources_available": available_count,
+                "checks_passed": pass_count,
+                "checks_for_review": review_count,
+                "checks_failed": fail_count,
+            },
+            "interpretation": "Checks flag potential data issues; they do not modify source records or establish the correctness of official data.",
+        }
+        export_cols = st.columns(2, gap="medium")
+        with export_cols[0]:
+            st.download_button(
+                "Download validation results · CSV",
+                data=checks_df.to_csv(index=False).encode("utf-8-sig"),
+                file_name="petrotrade_data_quality_checks.csv",
+                mime="text/csv",
+                key="download_quality_checks_commit31",
+                use_container_width=True,
+            )
+        with export_cols[1]:
+            st.download_button(
+                "Download audit report · JSON",
+                data=json.dumps(report_payload, indent=2, default=str).encode("utf-8"),
+                file_name="petrotrade_data_quality_report.json",
+                mime="application/json",
+                key="download_quality_json_commit31",
+                use_container_width=True,
+            )
+
+    with st.expander("Validation rules and limitations", expanded=False):
+        st.markdown(
+            "- DGCIS is checked in its original wide CSV form as well as in the parsed long-form data used by the dashboard.\n"
+            "- Repeated HS-code/country pairs are flagged as potential repeats; they are not automatically treated as duplicate errors.\n"
+            "- Blank monthly values remain blank and are not assumed to be zero.\n"
+            "- Processed PPAC and World Bank files are checked against their expected columns and natural observation keys.\n"
+            "- Negative values are flagged for review, not automatically rejected, because source conventions must be checked.\n"
+            "- Overall monthly coverage checks identify gaps across the dataset's date range. Not every commodity is required to have an observation in every month.\n"
+            "- An unavailable optional dataset is shown in the inventory but does not count as a failed validation check.\n"
+            "- This page is read-only. It does not clean, overwrite or modify any raw or processed source file."
+        )
+
+
+# =============================================================================
 # PAGE 1: OVERVIEW
 # =============================================================================
 if page == "Overview":
@@ -7472,6 +7847,8 @@ elif page == "Partner markets":
     render_partner_markets_fragment()
 elif page == "Executive Reports":
     render_executive_reports_fragment()
+elif page == "Data Quality Center":
+    render_data_quality_center_fragment()
 else:
     render_data_methodology_fragment()
 
