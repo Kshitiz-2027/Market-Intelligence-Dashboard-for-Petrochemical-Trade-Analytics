@@ -2856,8 +2856,11 @@ def year_label(y):
     return f"{y} · YTD ({month_count} months)" if month_count < 12 else str(y)
 
 
-def select_months_for_cached_year(selected_year):
+def select_months_for_cached_year(selected_year, flow_selection="All loaded flows"):
+    """Return reporting months available for the requested year/flow scope."""
     flow_map = months_by_flow_year.get(int(selected_year), {})
+    if flow_selection != "All loaded flows":
+        return sorted(flow_map.get(flow_selection, ()))
     flow_month_sets = [set(months) for months in flow_map.values() if months]
     if not flow_month_sets:
         return []
@@ -2875,18 +2878,16 @@ def reset_global_filters():
         if key.startswith("workspace_months_"):
             del st.session_state[key]
 
-    # Restore latest available reporting year.
+    # Restore latest available reporting year and the broadest flow scope.
     st.session_state["workspace_year_main"] = latest_year
+    st.session_state["workspace_flow_main"] = "All loaded flows"
 
-    # Restore all months available in the latest year.
+    # Restore all months common to the loaded flows in the latest year.
     latest_months = [
         MONTH_ORDER[m - 1]
-        for m in select_months_for_cached_year(latest_year)
+        for m in select_months_for_cached_year(latest_year, "All loaded flows")
     ]
-
-    st.session_state[
-        f"workspace_months_{latest_year}"
-    ] = latest_months
+    st.session_state[f"workspace_months_{latest_year}_all_loaded_flows"] = latest_months
 
     # Restore all partner markets.
     st.session_state["workspace_market_main"] = "All partner markets"
@@ -2918,7 +2919,7 @@ with reset_col:
         help="Restore all global analysis filters to their defaults."
     )
 with st.form("global_market_filters", border=True):
-    row_one = st.columns([0.8, 1.45, 1.35], gap="medium")
+    row_one = st.columns([0.72, 1.10, 1.35, 1.20], gap="medium")
     with row_one[0]:
         selected_year = st.selectbox(
             "Reporting year",
@@ -2927,23 +2928,32 @@ with st.form("global_market_filters", border=True):
             format_func=year_label,
             key="workspace_year_main",
         )
-    available_month_nums = select_months_for_cached_year(selected_year)
-    available_month_labels = [MONTH_ORDER[m - 1] for m in available_month_nums]
     with row_one[1]:
+        selected_trade_flow = st.selectbox(
+            "Trade flow",
+            ["All loaded flows"] + available_flows,
+            key="workspace_flow_main",
+            help="This is a global scope. Every DGCIS analysis and export follows it; page-level flow controls can only narrow it further.",
+        )
+    available_month_nums = select_months_for_cached_year(selected_year, selected_trade_flow)
+    available_month_labels = [MONTH_ORDER[m - 1] for m in available_month_nums]
+    flow_token = "all_loaded_flows" if selected_trade_flow == "All loaded flows" else re.sub(r"[^a-z0-9]+", "_", selected_trade_flow.lower()).strip("_")
+    month_widget_key = f"workspace_months_{selected_year}_{flow_token}"
+    with row_one[2]:
         selected_month_labels = st.multiselect(
             "Months included",
             options=available_month_labels,
             default=available_month_labels,
-            key=f"workspace_months_{selected_year}",
-            help="Choose a custom time window. Year-on-year comparison will use these same months in the prior year.",
+            key=month_widget_key,
+            help="Choose a custom time window. Year-on-year comparisons use these same calendar months in the prior year where source observations are available.",
         )
-    with row_one[2]:
+    with row_one[3]:
         selected_market = st.selectbox(
             "Partner market",
             ["All partner markets"] + market_options,
             index=0,
             key="workspace_market_main",
-            help="Choose a country to focus all KPIs and charts on that market, or keep All partner markets.",
+            help="Choose a country to focus pages that use the global partner filter. Concentration and cross-market comparison pages explain their intentional all-market scope.",
         )
 
     row_two = st.columns([1.15, 1.45, 0.8, 0.9], gap="medium")
@@ -2996,7 +3006,7 @@ with st.form("global_market_filters", border=True):
     with filter_action_cols[0]:
         st.form_submit_button("Apply analysis filters  →", type="primary", use_container_width=True)
     with filter_action_cols[1]:
-        st.caption("Choose several filters, then apply them together. This avoids a full dashboard refresh after every individual selection.")
+        st.caption("Choose year, trade flow, months, market and commodity scope, then apply them together. Page-level flow controls can only narrow this global selection.")
 
 if not selected_categories:
     empty_state(
@@ -3034,25 +3044,58 @@ _filter_signature = (
     tuple(selected_commodities),
     tuple(selected_categories),
     selected_market,
+    selected_trade_flow,
     int(selected_year),
     tuple(months_present),
 )
-if st.session_state.get("_trade_filter_signature") == _filter_signature:
-    base_filtered, current, prior = st.session_state["_trade_filter_cache"]
+_cached_filter_bundle = st.session_state.get("_trade_filter_cache")
+if (
+    st.session_state.get("_trade_filter_signature") == _filter_signature
+    and isinstance(_cached_filter_bundle, tuple)
+    and len(_cached_filter_bundle) == 4
+):
+    global_scope, base_filtered, current, prior = _cached_filter_bundle
 else:
-    # Apply the same months to all flows for fair import/export and YoY comparisons.
-    _base_mask = data["Commodity"].isin(selected_commodities) & data["Commodity Category"].isin(selected_categories)
+    # Build one shared all-market scope and one focused scope from the same
+    # applied commodity, category and trade-flow filters.
+    _global_mask = (
+        data["Commodity"].isin(selected_commodities)
+        & data["Commodity Category"].isin(selected_categories)
+    )
+    if selected_trade_flow != "All loaded flows":
+        _global_mask &= data["Trade Flow"].eq(selected_trade_flow)
+    global_scope = data.loc[_global_mask].copy()
+
     if selected_market != "All partner markets":
-        _base_mask &= data["DisplayCountry"].eq(selected_market)
-    base_filtered = data.loc[_base_mask].copy()
+        _base_mask = _global_mask & data["DisplayCountry"].eq(selected_market)
+        base_filtered = data.loc[_base_mask].copy()
+    else:
+        base_filtered = global_scope.copy()
+
     prior_year = selected_year - 1
     _current_mask = base_filtered["Year"].eq(selected_year) & base_filtered["MonthNum"].isin(months_present)
     _prior_mask = base_filtered["Year"].eq(prior_year) & base_filtered["MonthNum"].isin(months_present)
     current = base_filtered.loc[_current_mask].copy()
     prior = base_filtered.loc[_prior_mask].copy()
-    st.session_state["_trade_filter_cache"] = (base_filtered, current, prior)
+    st.session_state["_trade_filter_cache"] = (global_scope, base_filtered, current, prior)
     st.session_state["_trade_filter_signature"] = _filter_signature
 prior_year = selected_year - 1
+scoped_available_flows = sorted(global_scope["Trade Flow"].dropna().astype(str).unique().tolist())
+selected_global_flow_label = (
+    "All loaded flows" if selected_trade_flow == "All loaded flows"
+    else f"{selected_trade_flow} only"
+)
+
+def flow_refinement_options(widget_key):
+    """Return local flow choices that cannot broaden the applied global scope."""
+    options = ["Use global flow"]
+    if selected_trade_flow == "All loaded flows":
+        options.extend(scoped_available_flows)
+    if st.session_state.get(widget_key) not in options:
+        st.session_state[widget_key] = "Use global flow"
+    return options
+
+
 if current.empty:
     empty_state(
         "No matching trade records",
@@ -3086,7 +3129,7 @@ top_partner = partner_totals.iloc[0] if not partner_totals.empty else None
 top5_share = partner_totals.head(5)["Value_USD_Mn"].sum() / partner_sum * 100 if partner_sum > 0 else np.nan
 monthly_current = current.groupby(["MonthNum", "Month"], as_index=False)["Value_USD_Mn"].sum().sort_values("MonthNum")
 peak = monthly_current.loc[monthly_current["Value_USD_Mn"].idxmax()] if not monthly_current.empty else None
-known_flows = set(data["Trade Flow"].unique())
+known_flows = set(current["Trade Flow"].dropna().astype(str).unique())
 has_imports = "Imports" in known_flows
 has_exports = "Exports" in known_flows
 has_both_flows = has_imports and has_exports
@@ -3097,23 +3140,34 @@ has_both_flows = has_imports and has_exports
 market_label = selected_market if selected_market != "All partner markets" else "All partner markets"
 # Keep persistent context visible without placing large warning banners between
 # navigation and the active analysis. Full explanations live in Data & methodology.
-if has_both_flows:
-    flow_status_label = "Imports + exports loaded"
-elif "Direction not verified" in known_flows:
-    flow_status_label = "Direction not verified"
+if selected_trade_flow == "All loaded flows":
+    if has_both_flows:
+        flow_status_label = "Imports + exports"
+    elif known_flows:
+        flow_status_label = " + ".join(sorted(known_flows))
+    else:
+        flow_status_label = "No flow rows in selected period"
 else:
-    flow_status_label = ", ".join(available_flows) + " only"
-comparison_status_label = f"YoY basis · same months vs {prior_year}"
+    flow_status_label = f"{selected_trade_flow} only"
+comparison_status_label = f"Same selected months vs {prior_year}"
+prior_months_with_rows = sorted(prior["MonthNum"].dropna().astype(int).unique().tolist())
+prior_coverage_label = f"Prior-year records · {len(prior_months_with_rows)}/{len(months_present)} selected months"
 
 st.markdown(
-    "<div class='scope-strip'><b>LIVE VIEW</b>"
+    "<div class='scope-strip'><b>APPLIED VIEW</b>"
     f"<span class='scope-pill'>{safe(period_label)}</span>"
-    f"<span class='scope-pill'>{len(selected_commodities)} HS chapters</span>"
+    f"<span class='scope-pill'>{len(selected_categories)} families · {len(selected_commodities)} HS chapters</span>"
     f"<span class='scope-pill'>{safe(market_label)}</span>"
     f"<span class='scope-pill scope-pill-status'>{safe('Flow · ' + flow_status_label)}</span>"
-    f"<span class='scope-pill scope-pill-muted'>{safe(comparison_status_label)}</span></div>",
+    f"<span class='scope-pill scope-pill-muted'>{safe(comparison_status_label)}</span>"
+    f"<span class='scope-pill scope-pill-muted'>{safe(prior_coverage_label)}</span></div>",
     unsafe_allow_html=True,
 )
+if len(prior_months_with_rows) < len(months_present):
+    st.caption(
+        "The filtered prior-year records do not represent every selected month. This may reflect sparse source records within the selected scope; "
+        "Year-on-year calculations use records present in the source; interpret partial coverage cautiously."
+    )
 
 page = st.session_state.get("petrotrade_active_page", "Overview")
 
@@ -3381,13 +3435,14 @@ def render_overview_fragment():
     )
     quarter_control, quarter_context = st.columns([1.15, 2.85], gap="medium")
     with quarter_control:
-        quarter_flow_options = ["All loaded flows"] + available_flows
+        quarter_flow_options = flow_refinement_options("quarterly_performance_flow_scope")
         selected_quarter_flow = st.selectbox(
-            "Trade-flow scope",
+            "Additional flow filter",
             options=quarter_flow_options,
             index=0,
             key="quarterly_performance_flow_scope",
-            help="Choose all loaded records or inspect one direction label separately.",
+            disabled=len(quarter_flow_options) == 1,
+            help="Use the global flow scope or narrow it to one currently included flow.",
         )
     with quarter_context:
         st.caption(
@@ -3397,7 +3452,7 @@ def render_overview_fragment():
         )
 
     quarterly_scope = base_filtered.copy()
-    if selected_quarter_flow != "All loaded flows":
+    if selected_quarter_flow != "Use global flow":
         quarterly_scope = quarterly_scope[
             quarterly_scope["Trade Flow"] == selected_quarter_flow
         ].copy()
@@ -3705,11 +3760,13 @@ def render_overview_fragment():
             help="Choose whether to explain the value change by HS commodity chapter or by named partner market.",
         )
     with driver_controls[1]:
+        contribution_flow_options = flow_refinement_options("contribution_flow_main")
         contribution_flow = st.selectbox(
-            "Trade flow",
-            ["All loaded flows"] + available_flows,
+            "Additional flow filter",
+            contribution_flow_options,
             key="contribution_flow_main",
-            help="Choose one loaded flow or combine all loaded recorded values. Combined flows are not a net trade balance.",
+            disabled=len(contribution_flow_options) == 1,
+            help="Use the global flow scope or narrow it to one currently included flow.",
         )
     with driver_controls[2]:
         contribution_top_n = st.selectbox(
@@ -3720,11 +3777,8 @@ def render_overview_fragment():
             help="The largest contributors by absolute value change are shown individually; the remainder is grouped as Other.",
         )
 
-    contribution_base = data[
-        data["Commodity"].isin(selected_commodities)
-        & data["Commodity Category"].isin(selected_categories)
-    ].copy()
-    if contribution_flow != "All loaded flows":
+    contribution_base = global_scope.copy()
+    if contribution_flow != "Use global flow":
         contribution_base = contribution_base[
             contribution_base["Trade Flow"] == contribution_flow
         ].copy()
@@ -3891,7 +3945,7 @@ def render_overview_fragment():
                 },
             )
             st.caption(contribution_scope_note)
-            if contribution_flow == "All loaded flows" and len(available_flows) > 1:
+            if contribution_flow == "Use global flow" and selected_trade_flow == "All loaded flows" and len(scoped_available_flows) > 1:
                 st.caption(
                     "All loaded flows combines the recorded values from each loaded source. "
                     "It is not a net import/export balance."
@@ -3930,18 +3984,19 @@ def render_overview_fragment():
             key="seasonality_dimension_main",
         )
     with season_controls[1]:
+        season_flow_options = flow_refinement_options("seasonality_flow_main")
         season_flow = st.selectbox(
-            "Seasonality trade flow",
-            ["All loaded flows"] + available_flows,
+            "Additional flow filter",
+            season_flow_options,
             key="seasonality_flow_main",
-            help="All loaded flows combines recorded values; it is not a net import/export balance.",
+            disabled=len(season_flow_options) == 1,
+            help="Use the global flow scope or narrow it to one currently included flow.",
         )
 
-    season_base = data[
-        data["Commodity"].isin(selected_commodities)
-        & data["Commodity Category"].isin(selected_categories)
-    ].copy()
-    if season_flow != "All loaded flows":
+    season_base = global_scope.copy()
+    if selected_market != "All partner markets":
+        season_base = season_base[season_base["DisplayCountry"].eq(selected_market)].copy()
+    if season_flow != "Use global flow":
         season_base = season_base[season_base["Trade Flow"] == season_flow].copy()
 
     season_entity = None
@@ -4087,7 +4142,7 @@ def render_overview_fragment():
                     f"Scope: {scope_label} · Flow: {season_flow}. Monthly shares are calculated within each reporting year's available records. "
                     "Missing months remain blank rather than being treated as zero. The historical benchmark is the unweighted average of annual monthly shares, excluding the selected year."
                 )
-                if season_flow == "All loaded flows" and len(available_flows) > 1:
+                if season_flow == "Use global flow" and selected_trade_flow == "All loaded flows" and len(scoped_available_flows) > 1:
                     st.caption("Combined flows show the sum of loaded recorded values, not a net import/export balance.")
 
 
@@ -4667,10 +4722,13 @@ def render_anomaly_monitor_fragment():
             help="Detect unusual movements separately for each commodity chapter or named partner market.",
         )
     with anomaly_controls[1]:
+        anomaly_flow_options = flow_refinement_options("anomaly_flow_commit23")
         anomaly_flow = st.selectbox(
-            "Trade flow", ["All loaded flows"] + available_flows,
+            "Additional flow filter",
+            anomaly_flow_options,
             key="anomaly_flow_commit23",
-            help="Combined flows sum the loaded recorded values; they are not a net import/export balance.",
+            disabled=len(anomaly_flow_options) == 1,
+            help="Use the global flow scope or narrow it to one currently included flow.",
         )
     with anomaly_controls[2]:
         anomaly_lookback = st.selectbox(
@@ -4684,13 +4742,10 @@ def render_anomaly_monitor_fragment():
             key="anomaly_severity_commit23",
         )
 
-    anomaly_scope = data[
-        data["Commodity"].isin(selected_commodities)
-        & data["Commodity Category"].isin(selected_categories)
-    ].copy()
+    anomaly_scope = global_scope.copy()
     if selected_market != "All partner markets":
         anomaly_scope = anomaly_scope[anomaly_scope["DisplayCountry"] == selected_market].copy()
-    if anomaly_flow != "All loaded flows":
+    if anomaly_flow != "Use global flow":
         anomaly_scope = anomaly_scope[anomaly_scope["Trade Flow"] == anomaly_flow].copy()
 
     if anomaly_dimension == "Partner market":
@@ -4812,7 +4867,7 @@ def render_anomaly_monitor_fragment():
                 "- Missing months are not converted to zero, and each month is assessed only against earlier observations.\n"
                 "- These are screening signals. Check source coverage, reporting revisions, commodity composition and market context before drawing conclusions."
             )
-        if anomaly_flow == "All loaded flows" and len(available_flows) > 1:
+        if anomaly_flow == "Use global flow" and selected_trade_flow == "All loaded flows" and len(scoped_available_flows) > 1:
             st.caption("All loaded flows combines the recorded values from each loaded source. It is not a net import/export balance.")
         st.caption(
             f"Scope: {anomaly_entity_label} · {len(selected_commodities)} selected HS chapters · {selected_market}. "
@@ -4931,21 +4986,13 @@ def render_commodity_breakdown_fragment():
         help="Select at least two commodity groups."
     )
 
-    # Let the user decide whether to compare all loaded flows
-    # or a particular direction.
-    comparison_flow_options = (
-        ["All loaded flows"] + sorted(
-            current["Trade Flow"].dropna().unique().tolist()
-        )
-    )
-
-    if st.session_state.get("comparison_flow_key") not in comparison_flow_options:
-        st.session_state["comparison_flow_key"] = "All loaded flows"
-
+    comparison_flow_options = flow_refinement_options("comparison_flow_key")
     comparison_flow = st.selectbox(
-        "Trade flow for comparison",
+        "Additional flow filter",
         options=comparison_flow_options,
-        key="comparison_flow_key"
+        key="comparison_flow_key",
+        disabled=len(comparison_flow_options) == 1,
+        help="Use the global flow scope or narrow it to one currently included flow.",
     )
 
     if len(comparison_selection) < 2:
@@ -4966,7 +5013,7 @@ def render_commodity_breakdown_fragment():
             prior["Commodity"].isin(comparison_selection)
         ].copy()
 
-        if comparison_flow != "All loaded flows":
+        if comparison_flow != "Use global flow":
             comparison_current = comparison_current[
                 comparison_current["Trade Flow"] == comparison_flow
             ].copy()
@@ -5384,22 +5431,23 @@ def render_commodity_deep_dive_fragment():
             help="Choose one of the HS chapters enabled in the live analysis controls.",
         )
     with deep_control_cols[1]:
-        deep_flow_options = ["All loaded flows"] + available_flows
-        if st.session_state.get("commodity_deep_dive_flow") not in deep_flow_options:
-            st.session_state["commodity_deep_dive_flow"] = "All loaded flows"
+        deep_flow_options = flow_refinement_options("commodity_deep_dive_flow")
         deep_flow = st.selectbox(
-            "Trade flow",
+            "Additional flow filter",
             deep_flow_options,
             index=0,
             key="commodity_deep_dive_flow",
-            help="All loaded flows combines only the datasets currently connected. Direction is not inferred.",
+            disabled=len(deep_flow_options) == 1,
+            help="Use the global flow scope or narrow it to one currently included flow.",
         )
 
-    deep_all_commodity = data[
-        (data["Commodity"] == deep_commodity)
-        & (data["MonthNum"].isin(months_present))
+    deep_all_commodity = global_scope[
+        (global_scope["Commodity"] == deep_commodity)
+        & (global_scope["MonthNum"].isin(months_present))
     ].copy()
-    if deep_flow != "All loaded flows":
+    if selected_market != "All partner markets":
+        deep_all_commodity = deep_all_commodity[deep_all_commodity["DisplayCountry"].eq(selected_market)].copy()
+    if deep_flow != "Use global flow":
         deep_all_commodity = deep_all_commodity[deep_all_commodity["Trade Flow"] == deep_flow].copy()
 
     deep_current_all = deep_all_commodity[deep_all_commodity["Year"] == selected_year].copy()
@@ -5412,7 +5460,11 @@ def render_commodity_deep_dive_fragment():
     deep_partner_options = ["All partner markets"] + deep_partner_totals_all.loc[
         deep_partner_totals_all["Value_USD_Mn"] > 0, "DisplayCountry"
     ].astype(str).tolist()
-    deep_default_partner = selected_market if selected_market in deep_partner_options else "All partner markets"
+    if selected_market != "All partner markets":
+        deep_partner_options = [selected_market]
+        deep_default_partner = selected_market
+    else:
+        deep_default_partner = "All partner markets"
     if st.session_state.get("commodity_deep_dive_partner") not in deep_partner_options:
         st.session_state["commodity_deep_dive_partner"] = deep_default_partner
     with deep_control_cols[2]:
@@ -5434,7 +5486,7 @@ def render_commodity_deep_dive_fragment():
         empty_state(
             "Commodity data unavailable",
             "There are no recorded observations for this commodity under the selected reporting period and trade flow.",
-            "Try another HS chapter, select All loaded flows, or widen the reporting period."
+            "Try another HS chapter, use the global flow scope, or widen the reporting period."
         )
     else:
         deep_value_mn = float(deep_current["Value_USD_Mn"].sum())
@@ -5474,13 +5526,13 @@ def render_commodity_deep_dive_fragment():
 
         # Share within the currently selected commodity portfolio (same period,
         # selected chapters, local flow and page-level partner scope).
-        deep_portfolio = data[
-            data["Commodity"].isin(selected_commodities)
-            & data["Commodity Category"].isin(selected_categories)
-            & (data["Year"] == selected_year)
-            & data["MonthNum"].isin(months_present)
+        deep_portfolio = global_scope[
+            global_scope["Commodity"].isin(selected_commodities)
+            & global_scope["Commodity Category"].isin(selected_categories)
+            & (global_scope["Year"] == selected_year)
+            & global_scope["MonthNum"].isin(months_present)
         ].copy()
-        if deep_flow != "All loaded flows":
+        if deep_flow != "Use global flow":
             deep_portfolio = deep_portfolio[deep_portfolio["Trade Flow"] == deep_flow].copy()
         if deep_partner != "All partner markets":
             deep_portfolio = deep_portfolio[deep_portfolio["DisplayCountry"] == deep_partner].copy()
@@ -5589,11 +5641,13 @@ def render_commodity_deep_dive_fragment():
             "How does this commodity compare across reporting years?",
             f"Each year uses the same selected month set ({', '.join(month_labels)}). Values are not annualized; years with incomplete source coverage should be interpreted with their observed month counts."
         )
-        historical = data[
-            (data["Commodity"] == deep_commodity)
-            & (data["MonthNum"].isin(months_present))
+        historical = global_scope[
+            (global_scope["Commodity"] == deep_commodity)
+            & (global_scope["MonthNum"].isin(months_present))
         ].copy()
-        if deep_flow != "All loaded flows":
+        if selected_market != "All partner markets":
+            historical = historical[historical["DisplayCountry"].eq(selected_market)].copy()
+        if deep_flow != "Use global flow":
             historical = historical[historical["Trade Flow"] == deep_flow].copy()
         if deep_partner != "All partner markets":
             historical = historical[historical["DisplayCountry"] == deep_partner].copy()
@@ -5771,19 +5825,15 @@ def render_market_opportunity_matrix_fragment():
             key="opportunity_matrix_lens",
             help="Choose whether each point represents an HS commodity group or a named trading partner.",
         )
-    matrix_flow_options = []
-    if has_both_flows:
-        matrix_flow_options.append("Combined flows")
-    matrix_flow_options.extend(available_flows)
-    if not matrix_flow_options:
-        matrix_flow_options = ["Direction not verified"]
+    matrix_flow_options = flow_refinement_options("opportunity_matrix_flow")
     with flow_col:
         matrix_flow = st.selectbox(
-            "Trade flow to analyze",
+            "Additional flow filter",
             matrix_flow_options,
             index=0,
             key="opportunity_matrix_flow",
-            help="When both Imports and Exports are loaded, inspect them separately or choose Combined flows. Unknown direction is never inferred.",
+            disabled=len(matrix_flow_options) == 1,
+            help="Use the global flow scope or narrow it to one currently included flow.",
         )
     with growth_col:
         growth_threshold = st.slider(
@@ -5824,7 +5874,7 @@ def render_market_opportunity_matrix_fragment():
 
     matrix_current = current.copy()
     matrix_prior = prior.copy()
-    if matrix_flow != "Combined flows":
+    if matrix_flow != "Use global flow":
         matrix_current = matrix_current[matrix_current["Trade Flow"] == matrix_flow].copy()
         matrix_prior = matrix_prior[matrix_prior["Trade Flow"] == matrix_flow].copy()
 
@@ -6146,31 +6196,33 @@ def render_concentration_risk_fragment():
             "Concentration must be measured across all named markets. This page ignores "
             "the single Partner market selection in the global controls; otherwise a "
             "one-country filter could make that country appear to represent 100% of the "
-            "market. Your selected year, months, commodity families and HS chapters still apply."
+            "market. Your selected year, months, commodity families, HS chapters and global trade-flow scope still apply."
         )
 
-    risk_flow_options = []
-    if has_both_flows:
-        risk_flow_options.append("Combined flows")
-    risk_flow_options.extend(available_flows)
-    if not risk_flow_options:
-        risk_flow_options = ["Direction not verified"]
-    if "Imports" in risk_flow_options:
-        default_risk_flow = "Imports"
-    elif "Direction not verified" in risk_flow_options:
-        default_risk_flow = "Direction not verified"
-    else:
-        default_risk_flow = risk_flow_options[0]
-
+    risk_flow_options = flow_refinement_options("risk_analysis_flow")
     risk_ctrl1, risk_ctrl2, risk_ctrl3 = st.columns([1.2, 1, 1], gap="medium")
     with risk_ctrl1:
         risk_flow = st.selectbox(
-            "Trade flow for concentration analysis",
+            "Additional flow filter",
             risk_flow_options,
-            index=risk_flow_options.index(default_risk_flow),
+            index=0,
             key="risk_analysis_flow",
-            help="Imports can indicate supplier exposure; exports can indicate destination exposure. If direction is unverified, results are only described as recorded-value concentration.",
+            disabled=len(risk_flow_options) == 1,
+            help="Use the global flow scope or narrow concentration analysis to one included flow.",
         )
+    if risk_flow == "Use global flow":
+        if selected_trade_flow != "All loaded flows":
+            risk_flow_interpretation = selected_trade_flow
+        elif set(scoped_available_flows) == {"Imports", "Exports"}:
+            risk_flow_interpretation = "Combined flows"
+        elif len(scoped_available_flows) == 1:
+            risk_flow_interpretation = scoped_available_flows[0]
+        elif "Direction not verified" in scoped_available_flows:
+            risk_flow_interpretation = "Mixed / includes unverified direction"
+        else:
+            risk_flow_interpretation = "All loaded flows"
+    else:
+        risk_flow_interpretation = risk_flow
     with risk_ctrl2:
         top5_flag_threshold = st.slider(
             "Flag top-5 share at or above (%)",
@@ -6193,14 +6245,12 @@ def render_concentration_risk_fragment():
         )
 
     # Build the risk scope independently of the global partner-market filter.
-    risk_scope = data[
-        data["Commodity"].isin(selected_commodities)
-        & data["Commodity Category"].isin(selected_categories)
-        & data["MonthNum"].isin(months_present)
+    risk_scope = global_scope[
+        global_scope["MonthNum"].isin(months_present)
     ].copy()
     risk_current = risk_scope[risk_scope["Year"] == selected_year].copy()
     risk_prior = risk_scope[risk_scope["Year"] == prior_year].copy()
-    if risk_flow != "Combined flows":
+    if risk_flow != "Use global flow":
         risk_current = risk_current[risk_current["Trade Flow"] == risk_flow].copy()
         risk_prior = risk_prior[risk_prior["Trade Flow"] == risk_flow].copy()
 
@@ -6441,11 +6491,11 @@ def render_concentration_risk_fragment():
             mime="text/csv",
             type="primary",
         )
-        if risk_flow == "Imports":
+        if risk_flow_interpretation == "Imports":
             flow_interpretation = "Because the selected flow is Imports, concentration can be interpreted as a descriptive signal of supplier-market exposure in this dataset. It does not by itself measure disruption probability or supplier substitutability."
-        elif risk_flow == "Exports":
+        elif risk_flow_interpretation == "Exports":
             flow_interpretation = "Because the selected flow is Exports, concentration can be interpreted as a descriptive signal of destination-market exposure in this dataset. It does not by itself establish demand risk."
-        elif risk_flow == "Combined flows":
+        elif risk_flow_interpretation == "Combined flows":
             flow_interpretation = "The selected view combines imports and exports. Treat this as overall recorded-value concentration, not supplier dependency or export-destination dependency."
         else:
             flow_interpretation = "The direction of the selected flow is unverified. Results describe named-market concentration in recorded values only and should not be described as supplier or destination dependency."
@@ -6512,7 +6562,7 @@ def render_imports_vs_exports_fragment():
         fig.update_layout(hovermode="x unified", legend_title_text="")
         render_chart(fig, "flow_monthly_trend", 380)
     else:
-        st.warning("Both flow-specific datasets are needed to calculate imports, exports and trade balance. The current values are not automatically labelled as imports or exports.")
+        st.warning("Both Imports and Exports must be present in the applied global flow scope. Set the global Trade flow control to All loaded flows to compare both directions; direction is never inferred.")
         st.markdown("""
         **How to enable this page**
 
@@ -6551,15 +6601,12 @@ def render_partner_markets_fragment():
         "Compare recorded value, comparable-period growth, market share, monthly movement and commodity mix.",
     )
     st.caption(
-        "This comparison uses your applied reporting year, selected months and commodity filters. "
+        "This comparison uses your applied reporting year, selected months, commodity filters and global trade-flow scope. "
         "It compares across all named partner markets, independently of the single-market focus "
         "in the global filter bar."
     )
 
-    comparison_scope = data[
-        data["Commodity"].isin(selected_commodities)
-        & data["Commodity Category"].isin(selected_categories)
-    ].copy()
+    comparison_scope = global_scope.copy()
     comparison_current = named_rows(
         comparison_scope[
             (comparison_scope["Year"] == selected_year)
@@ -7120,7 +7167,7 @@ def render_data_methodology_fragment():
         with status_right:
             st.markdown("**Comparable-period rule**")
             st.write(
-                f"Current selection: {period_label}. Year-on-year values use the selected months ({', '.join(month_labels)}) in {prior_year}. "
+                f"Current selection: {period_label}. Applied trade-flow scope: {selected_global_flow_label}. Year-on-year values use the selected calendar months in {prior_year}. "
                 "This avoids comparing a partial year against a full year. If the prior-period denominator is zero or missing, percentage growth is left unavailable."
             )
             st.caption("These notes explain the calculations; they do not indicate a data error by themselves.")
@@ -7271,7 +7318,8 @@ def render_data_methodology_fragment():
         "Commodity families": ", ".join(selected_categories),
         "HS chapters": ", ".join(selected_commodities),
         "Partner market": selected_market,
-        "Available trade flows": ", ".join(available_flows),
+        "Applied trade-flow scope": selected_global_flow_label,
+        "Available source flow labels": ", ".join(available_flows),
         "Trade direction status": flow_status_label,
         "Total recorded value (USD Mn)": current_total_mn,
         "Comparable prior value (USD Mn)": prior_total_mn,
@@ -7340,7 +7388,7 @@ def render_executive_reports_fragment():
         "Generate a source-based PDF from the currently applied global filters. The report is created only when you request it, so it does not add work to normal dashboard navigation.",
     )
     st.markdown(
-        "<div class='info-panel'><b>Report scope:</b> the DGCIS section follows the currently applied reporting year, selected months, HS chapters and partner-market filter. World Bank prices are cut off at the latest selected DGCIS month. PPAC monthly and annual observations are shown at their own source frequencies and are not interpolated.</div>",
+        "<div class='info-panel'><b>Report scope:</b> the DGCIS section follows the currently applied reporting year, selected months, HS chapters, partner-market filter and global trade-flow selection. World Bank prices are cut off at the latest selected DGCIS month. PPAC monthly and annual observations are shown at their own source frequencies and are not interpolated.</div>",
         unsafe_allow_html=True,
     )
 
@@ -7362,7 +7410,7 @@ def render_executive_reports_fragment():
         "categories": ", ".join(selected_categories),
         "commodities": ", ".join(selected_commodities),
         "market": selected_market,
-        "flows": ", ".join(available_flows),
+        "flows": selected_global_flow_label,
         "flow_status": flow_status_label,
         "current_total_mn": float(current_total_mn),
         "prior_total_mn": float(prior_total_mn) if pd.notna(prior_total_mn) else None,
@@ -7372,7 +7420,7 @@ def render_executive_reports_fragment():
     }
     scope_fingerprint = hashlib.sha256(
         repr((trade_metadata_signature, tuple(selected_commodities), tuple(selected_categories),
-              selected_market, int(selected_year), tuple(months_present), mode_key)).encode("utf-8")
+              selected_market, selected_trade_flow, int(selected_year), tuple(months_present), mode_key)).encode("utf-8")
     ).hexdigest()
 
     status_cols = st.columns(3, gap="medium")
