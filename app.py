@@ -827,6 +827,260 @@ div[data-testid="stPlotlyChart"] .modebar-btn:hover path { fill: #8FB5FF !import
   .landing-title { font-size: 2.35rem !important; }
 }
 
+
+/* COMMIT 33: CONSISTENT UI / UX REFINEMENT */
+:root {
+  --pt-card-radius: 14px;
+  --pt-control-radius: 9px;
+  --pt-card-shadow: 0 10px 26px rgba(0,0,0,.16);
+}
+
+/* Consistent page rhythm and readable content width */
+.block-container {
+  padding-top: clamp(.8rem, 1.5vw, 1.2rem) !important;
+  padding-bottom: 3.2rem !important;
+  padding-left: clamp(1rem, 3vw, 2.25rem) !important;
+  padding-right: clamp(1rem, 3vw, 2.25rem) !important;
+  max-width: 1680px !important;
+}
+.section-kicker, .navbar-kicker, .eyebrow {
+  font-size: .66rem !important;
+  letter-spacing: .15em !important;
+  line-height: 1.35 !important;
+}
+.section-title {
+  font-size: clamp(1.25rem, 1.7vw, 1.55rem) !important;
+  line-height: 1.22 !important;
+  margin-bottom: .3rem !important;
+}
+.section-note {
+  max-width: 112ch !important;
+  font-size: .86rem !important;
+  line-height: 1.58 !important;
+  margin-bottom: .85rem !important;
+}
+.workspace-masthead {
+  padding: .7rem 0 .95rem !important;
+  margin-bottom: .8rem !important;
+}
+.workspace-current-copy { max-width: 52ch; margin-left: auto; }
+.navbar-heading { margin: .3rem 0 .55rem !important; }
+.navbar-group-label {
+  color: #8195B2;
+  font-size: .61rem;
+  font-weight: 850;
+  letter-spacing: .16em;
+  line-height: 1.3;
+  margin: .42rem 0 .35rem .08rem;
+}
+.navbar-divider { margin: .8rem 0 1rem !important; }
+
+/* Navigation buttons: stable height, legible labels and clear active state */
+div[data-testid="stButton"] > button {
+  min-height: 2.85rem !important;
+  height: auto !important;
+  padding: .48rem .55rem !important;
+  border-radius: 10px !important;
+  font-size: .75rem !important;
+  line-height: 1.2 !important;
+  white-space: normal !important;
+  overflow-wrap: anywhere !important;
+  box-shadow: 0 4px 12px rgba(0,0,0,.10) !important;
+}
+div[data-testid="stButton"] > button[kind="primary"] {
+  box-shadow: 0 7px 18px rgba(91,141,239,.18), inset 0 0 0 1px rgba(255,255,255,.10) !important;
+}
+div[data-testid="stButton"] > button:active {
+  transform: translateY(0) scale(.99) !important;
+}
+/* Remove the old hover-only pseudo arrows which caused button-label width shifts. */
+div[data-testid="stButton"] > button::after,
+[data-testid="stFormSubmitButton"] button::after,
+[data-testid="stDownloadButton"] button::after {
+  content: none !important;
+  display: none !important;
+}
+
+/* Consistent KPI and insight card geometry across all pages */
+.kpi-card {
+  display: flex !important;
+  flex-direction: column !important;
+  min-height: 136px !important;
+  height: 100% !important;
+  padding: 1.05rem 1.1rem .95rem !important;
+  border-radius: var(--pt-card-radius) !important;
+  box-shadow: var(--pt-card-shadow) !important;
+}
+.kpi-label {
+  font-size: .68rem !important;
+  line-height: 1.35 !important;
+  letter-spacing: .075em !important;
+  min-height: 1.8em;
+}
+.kpi-value {
+  font-size: clamp(1.42rem, 2vw, 1.9rem) !important;
+  line-height: 1.12 !important;
+  overflow-wrap: anywhere !important;
+  font-variant-numeric: tabular-nums;
+}
+.kpi-foot {
+  font-size: .73rem !important;
+  line-height: 1.42 !important;
+  margin-top: auto !important;
+  padding-top: .55rem !important;
+}
+.insight-grid-card {
+  min-height: 138px !important;
+  height: 100% !important;
+  border-radius: var(--pt-card-radius) !important;
+  padding: 1rem 1.05rem !important;
+}
+.insight-text { font-size: .83rem !important; line-height: 1.52 !important; }
+
+/* Apply the same surface, border and spacing language to charts and tables. */
+div[data-testid="stPlotlyChart"] {
+  border-radius: var(--pt-card-radius) !important;
+  padding: .28rem .32rem .12rem !important;
+  margin: .15rem 0 .7rem !important;
+  box-shadow: var(--pt-card-shadow) !important;
+  overflow: hidden !important;
+}
+div[data-testid="stDataFrame"], [data-testid="stTable"] {
+  border: 1px solid var(--pt-border) !important;
+  border-radius: var(--pt-card-radius) !important;
+  overflow: hidden !important;
+  box-shadow: 0 8px 22px rgba(0,0,0,.12) !important;
+}
+[data-testid="stDataFrame"] [role="grid"] {
+  background: var(--pt-surface) !important;
+}
+[data-testid="stDataFrame"] [role="columnheader"] {
+  background: #1A2B44 !important;
+  color: #EAF0F8 !important;
+  font-weight: 750 !important;
+}
+[data-testid="stDataFrame"] [role="gridcell"] {
+  color: #C9D5E5 !important;
+}
+[data-testid="stMarkdownContainer"] table {
+  border-collapse: separate !important;
+  border-spacing: 0 !important;
+  overflow: hidden !important;
+  border: 1px solid var(--pt-border) !important;
+  border-radius: 11px !important;
+}
+[data-testid="stMarkdownContainer"] th {
+  padding: .68rem .8rem !important;
+  font-size: .76rem !important;
+  letter-spacing: .025em !important;
+}
+[data-testid="stMarkdownContainer"] td {
+  padding: .62rem .8rem !important;
+  font-size: .8rem !important;
+  border-color: rgba(130,153,184,.13) !important;
+}
+
+/* Controls, expanders and informational panels share a quieter visual weight. */
+[data-testid="stForm"] {
+  border: 1px solid var(--pt-border) !important;
+  border-radius: 15px !important;
+  padding: .9rem 1rem .7rem !important;
+  background: linear-gradient(145deg, rgba(18,31,51,.95), rgba(13,24,41,.96)) !important;
+}
+[data-testid="stExpander"] {
+  border: 1px solid var(--pt-border) !important;
+  border-radius: 12px !important;
+  overflow: hidden !important;
+  background: rgba(17,28,46,.74) !important;
+}
+[data-testid="stExpander"] summary {
+  min-height: 2.65rem !important;
+  padding: .45rem .8rem !important;
+}
+.info-panel {
+  border-radius: 13px !important;
+  padding: .9rem 1.05rem !important;
+  line-height: 1.58 !important;
+}
+.scope-strip {
+  gap: .45rem !important;
+  padding: .65rem .8rem !important;
+  border-radius: 12px !important;
+}
+.scope-pill {
+  padding: .3rem .62rem !important;
+  font-size: .72rem !important;
+  line-height: 1.3 !important;
+}
+[data-baseweb="select"] > div,
+[data-testid="stTextInput"] input,
+[data-testid="stNumberInput"] input,
+[data-testid="stTextArea"] textarea,
+[data-testid="stDateInput"] input {
+  min-height: 2.7rem !important;
+  border-radius: var(--pt-control-radius) !important;
+}
+
+/* Responsive layout: controls wrap before they become cramped. */
+@media (max-width: 1100px) {
+  .workspace-masthead { align-items: flex-start !important; }
+  .workspace-current { flex: 0 1 48% !important; }
+  [data-testid="stForm"] [data-testid="stHorizontalBlock"] {
+    flex-wrap: wrap !important;
+    row-gap: .45rem !important;
+  }
+  [data-testid="stForm"] [data-testid="column"] {
+    min-width: min(100%, 235px) !important;
+    flex: 1 1 235px !important;
+  }
+}
+@media (max-width: 760px) {
+  .block-container {
+    padding-left: .85rem !important;
+    padding-right: .85rem !important;
+  }
+  .workspace-masthead {
+    flex-direction: column !important;
+    gap: .55rem !important;
+  }
+  .workspace-current {
+    text-align: left !important;
+    flex: 1 1 auto !important;
+    max-width: 100% !important;
+  }
+  .workspace-current-copy { margin-left: 0 !important; }
+  .navbar-heading { align-items: flex-start !important; flex-direction: column !important; gap: .18rem !important; }
+  div[data-testid="stButton"] > button {
+    min-height: 2.75rem !important;
+    font-size: .82rem !important;
+    padding: .6rem .75rem !important;
+  }
+  .landing-hero { grid-template-columns: 1fr !important; }
+  .landing-title { font-size: clamp(2.1rem, 8vw, 2.65rem) !important; }
+  .hero { padding: 1.35rem !important; }
+  .hero .hero-title { font-size: 1.8rem !important; }
+  .kpi-card { min-height: 116px !important; }
+  .scope-strip { align-items: flex-start !important; }
+  div[data-testid="stPlotlyChart"] { padding: .12rem !important; }
+  [data-testid="stDataFrame"] { max-width: 100% !important; }
+}
+@media (hover: none) {
+  .landing-feature:hover, .landing-stat:hover, .landing-workflow:hover,
+  .kpi-card:hover, .insight-grid-card:hover,
+  div[data-testid="stPlotlyChart"]:hover,
+  div[data-testid="stButton"] > button:hover {
+    transform: none !important;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 </style>
 """, unsafe_allow_html=True)
 
@@ -2706,26 +2960,37 @@ if "petrotrade_active_page" not in st.session_state:
 active_page = st.session_state.get("petrotrade_active_page", "Overview")
 st.markdown(
     "<div class='navbar-heading'><span class='navbar-kicker'>Navigate workspace</span>"
-    "<span class='navbar-hint'>Select a section to explore the data</span></div>",
+    "<span class='navbar-hint'>14 analysis, intelligence and reporting views</span></div>",
     unsafe_allow_html=True,
 )
-nav_weights = [0.56, 0.66, 0.84, 0.72, 0.86, 0.66, 0.82, 0.64, 0.78, 0.78, 0.84, 0.80, 0.84, 0.72]
-nav_columns = st.columns(nav_weights, gap="small")
-for nav_col, (target_page, nav_label, nav_help) in zip(nav_columns, NAV_ITEMS):
-    with nav_col:
-        clicked = st.button(
-            nav_label,
-            key="petro_nav_" + re.sub(r"[^a-z0-9]+", "_", target_page.lower()).strip("_"),
-            type="primary" if active_page == target_page else "secondary",
-            use_container_width=True,
-            help=nav_help,
-        )
-    if clicked and target_page != active_page:
-        if target_page == "Welcome":
-            st.session_state["petrotrade_workspace_entered"] = False
-        else:
-            st.session_state["petrotrade_active_page"] = target_page
-        st.rerun()
+# Split navigation into two readable groups. This gives labels enough room on
+# desktop and allows Streamlit's columns to stack cleanly on smaller screens.
+NAV_GROUPS = [
+    ("CORE ANALYSIS", NAV_ITEMS[:7]),
+    ("INTELLIGENCE & REPORTING", NAV_ITEMS[7:]),
+]
+
+for group_label, group_items in NAV_GROUPS:
+    st.markdown(
+        f"<div class='navbar-group-label'>{safe(group_label)}</div>",
+        unsafe_allow_html=True,
+    )
+    nav_columns = st.columns(len(group_items), gap="small")
+    for nav_col, (target_page, nav_label, nav_help) in zip(nav_columns, group_items):
+        with nav_col:
+            clicked = st.button(
+                nav_label,
+                key="petro_nav_" + re.sub(r"[^a-z0-9]+", "_", target_page.lower()).strip("_"),
+                type="primary" if active_page == target_page else "secondary",
+                use_container_width=True,
+                help=nav_help,
+            )
+        if clicked and target_page != active_page:
+            if target_page == "Welcome":
+                st.session_state["petrotrade_workspace_entered"] = False
+            else:
+                st.session_state["petrotrade_active_page"] = target_page
+            st.rerun()
 
 st.markdown("<div class='navbar-divider'></div>", unsafe_allow_html=True)
 
