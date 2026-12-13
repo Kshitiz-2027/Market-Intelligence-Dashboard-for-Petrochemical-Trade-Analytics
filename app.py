@@ -3379,6 +3379,42 @@ elif contiguous_month_selection:
 else:
     period_label = f"Custom months · {selected_year}"
 
+# COMMIT 34: compact applied-filter snapshot shared across every workspace page.
+# It reflects the submitted global controls and does not alter any calculations.
+if len(selected_commodities) <= 3:
+    _chapter_scope_label = ", ".join(selected_commodities)
+else:
+    _chapter_scope_label = ", ".join(selected_commodities[:3]) + f" +{len(selected_commodities) - 3} more"
+if len(selected_categories) == len(category_options):
+    _family_scope_label = "All families"
+else:
+    _family_scope_label = ", ".join(selected_categories)
+
+_scope_items = [
+    ("PERIOD", period_label),
+    ("TRADE FLOW", selected_trade_flow),
+    ("PARTNER", selected_market),
+    ("HS CHAPTERS", _chapter_scope_label),
+    ("CURRENT ROWS", f"{len(current):,}"),
+]
+_scope_markup = "".join(
+    "<div style='display:flex;flex-direction:column;gap:2px;min-width:0;'>"
+    f"<span style='font-size:.63rem;letter-spacing:.08em;font-weight:750;opacity:.68;'>{safe(label)}</span>"
+    f"<span style='font-size:.82rem;font-weight:650;overflow-wrap:anywhere;'>{safe(value)}</span>"
+    "</div>"
+    for label, value in _scope_items
+)
+st.markdown(
+    "<div style='display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;"
+    "padding:10px 14px;margin:0 0 1rem;border:1px solid rgba(148,163,184,.24);"
+    "border-radius:12px;background:rgba(148,163,184,.055);'>"
+    "<div style='font-size:.65rem;font-weight:800;letter-spacing:.1em;opacity:.72;'>APPLIED SCOPE</div>"
+    f"{_scope_markup}"
+    "</div>",
+    unsafe_allow_html=True,
+)
+st.caption(f"Commodity families: {_family_scope_label}")
+
 current_total_mn = current["Value_USD_Mn"].sum()
 prior_total_mn = prior["Value_USD_Mn"].sum()
 yoy_total = (current_total_mn / prior_total_mn - 1) * 100 if prior_total_mn > 0 else np.nan
