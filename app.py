@@ -3394,12 +3394,16 @@ if len(selected_categories) == len(category_options):
 else:
     _family_scope_label = ", ".join(selected_categories)
 
+# Count named partner markets in the currently applied reporting-period scope.
+# This is a display-only summary; it does not alter any analysis or filters.
+_active_market_count = int(named_rows(current)["DisplayCountry"].nunique())
 _scope_items = [
     ("PERIOD", period_label),
     ("TRADE FLOW", selected_trade_flow),
     ("PARTNER", selected_market),
     ("HS CHAPTERS", _chapter_scope_label),
     ("CURRENT ROWS", f"{len(current):,}"),
+    ("ACTIVE MARKETS", f"{_active_market_count:,}"),
 ]
 _scope_markup = "".join(
     "<div style='display:flex;flex-direction:column;gap:2px;min-width:0;'>"
@@ -3417,7 +3421,7 @@ st.markdown(
     "</div>",
     unsafe_allow_html=True,
 )
-st.caption(f"Commodity families: {_family_scope_label}")
+st.caption(f"Commodity families: {_family_scope_label} · Active markets count distinct named partners in the selected period after global filters.")
 
 current_total_mn = current["Value_USD_Mn"].sum()
 prior_total_mn = prior["Value_USD_Mn"].sum()
