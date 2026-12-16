@@ -3111,13 +3111,19 @@ dataset_column_count = _trade_meta["dataset_column_count"]
 year_coverage_label = (
     f"{min(years)}–{max(years)}" if years else "Unavailable"
 )
+_latest_year_months = months_by_year.get(latest_year, ())
+latest_reporting_month_label = (
+    pd.Timestamp(year=int(latest_year), month=int(max(_latest_year_months)), day=1).strftime("%b %Y")
+    if _latest_year_months else "Unavailable"
+)
 with st.expander("Performance diagnostics", expanded=False):
-    diag_cols = st.columns(4)
+    diag_cols = st.columns(5)
     diag_cols[0].metric("Parsed records", f"{dataset_row_count:,}")
     diag_cols[1].metric("Dataset columns", f"{dataset_column_count:,}")
     diag_cols[2].metric("Year coverage", year_coverage_label)
-    diag_cols[3].metric("Approx. DataFrame memory", f"{dataset_memory_mb:,.1f} MB")
-    st.caption("Year coverage is based on reporting years present in the loaded DGCIS dataset. Memory estimates the parsed DataFrame footprint, not total application or browser memory.")
+    diag_cols[3].metric("Latest reporting month", latest_reporting_month_label)
+    diag_cols[4].metric("Approx. DataFrame memory", f"{dataset_memory_mb:,.1f} MB")
+    st.caption("Year coverage and latest reporting month are based on reporting periods present in the loaded DGCIS dataset. Memory estimates the parsed DataFrame footprint, not total application or browser memory.")
 
 
 def year_label(y):
