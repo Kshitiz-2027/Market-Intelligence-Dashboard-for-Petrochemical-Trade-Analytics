@@ -8111,6 +8111,122 @@ def render_data_quality_center_fragment():
     if not_available_count:
         st.caption(f"{not_available_count} optional source file(s) are not connected. They are not counted as failed checks.")
 
+    # COMMIT 39: MONTHLY REPORTING COVERAGE CALENDAR
+    # Uses the full parsed DGCIS dataset, independent of the applied analysis filters.
+    section(
+        "REPORTING COVERAGE",
+        "Which months are represented in the loaded DGCIS data?",
+        "A month-by-month view of parsed trade observations. This helps spot gaps in the loaded time series before interpreting trends.",
+    )
+    coverage_year = pd.to_numeric(data["Year"], errors="coerce")
+    coverage_month = pd.to_numeric(data["MonthNum"], errors="coerce")
+    coverage_source = pd.DataFrame({
+        "Year": coverage_year,
+        "MonthNum": coverage_month,
+    }).dropna()
+    coverage_source = coverage_source[
+        coverage_source["MonthNum"].between(1, 12)
+    ].copy()
+
+    if coverage_source.empty:
+        st.info("No valid year/month observations are available for the coverage calendar.")
+    else:
+        coverage_source["Year"] = coverage_source["Year"].astype(int)
+        coverage_source["MonthNum"] = coverage_source["MonthNum"].astype(int)
+        monthly_coverage = (
+            coverage_source.groupby(["Year", "MonthNum"], as_index=False)
+            .size()
+            .rename(columns={"size": "Loaded observations"})
+            .sort_values(["Year", "MonthNum"])
+        )
+        coverage_years = sorted(monthly_coverage["Year"].unique().tolist())
+        coverage_matrix = (
+            monthly_coverage.pivot(
+                index="Year", columns="MonthNum", values="Loaded observations"
+            )
+            .reindex(index=coverage_years, columns=list(range(1, 13)))
+        )
+        latest_coverage = monthly_coverage.iloc[-1]
+        latest_coverage_label = pd.Timestamp(
+            year=int(latest_coverage["Year"]),
+            month=int(latest_coverage["MonthNum"]),
+            day=1,
+        ).strftime("%b %Y")
+
+        coverage_kpis = st.columns(3, gap="medium")
+        with coverage_kpis[0]:
+            kpi_card(
+                "YEARS REPRESENTED",
+                f"{len(coverage_years):,}",
+                f"{coverage_years[0]}–{coverage_years[-1]}",
+                TEAL,
+            )
+        with coverage_kpis[1]:
+            kpi_card(
+                "MONTHS WITH DATA",
+                f"{len(monthly_coverage):,}",
+                "Distinct year/month periods found",
+                GREEN,
+            )
+        with coverage_kpis[2]:
+            kpi_card(
+                "LATEST OBSERVED MONTH",
+                latest_coverage_label,
+                f"{int(latest_coverage['Loaded observations']):,} parsed rows",
+                "#E0B15A",
+            )
+
+        month_labels = [
+            pd.Timestamp(year=2000, month=month, day=1).strftime("%b")
+            for month in range(1, 13)
+        ]
+        coverage_fig = go.Figure(
+            data=go.Heatmap(
+                z=coverage_matrix.to_numpy(dtype=float),
+                x=month_labels,
+                y=[str(year) for year in coverage_matrix.index],
+                colorscale=[[0, "#E7EDF4"], [0.45, "#86A9D8"], [1, "#315F9B"]],
+                colorbar={"title": "Rows", "thickness": 12},
+                hovertemplate=(
+                    "Year %{y}<br>Month %{x}<br>Loaded observations: %{z:,.0f}"
+                    "<extra></extra>"
+                ),
+                xgap=3,
+                ygap=3,
+            )
+        )
+        coverage_fig.update_layout(
+            xaxis_title="Reporting month",
+            yaxis_title="Reporting year",
+            height=max(300, min(560, 34 * len(coverage_years) + 120)),
+            margin=dict(l=12, r=12, t=16, b=12),
+        )
+        render_chart(
+            coverage_fig,
+            "quality_reporting_coverage_heatmap_commit39",
+            max(300, min(560, 34 * len(coverage_years) + 120)),
+            legend=False,
+        )
+
+        coverage_export = monthly_coverage.copy()
+        coverage_export["Month"] = coverage_export["MonthNum"].map(
+            lambda month: pd.Timestamp(year=2000, month=int(month), day=1).strftime("%b")
+        )
+        coverage_export = coverage_export[
+            ["Year", "Month", "MonthNum", "Loaded observations"]
+        ]
+        st.download_button(
+            "Download monthly coverage · CSV",
+            data=coverage_export.to_csv(index=False).encode("utf-8-sig"),
+            file_name="petrotrade_monthly_reporting_coverage.csv",
+            mime="text/csv",
+            key="download_reporting_coverage_commit39",
+        )
+        st.caption(
+            "The calendar counts parsed non-blank observation rows in the full loaded DGCIS dataset, not only the currently filtered view. "
+            "A blank cell means no parsed observation is present for that month; it does not mean zero trade or prove that the source month was complete."
+        )
+
     st.markdown("#### Validation results")
     if checks_df.empty:
         st.info("No validation checks could be run. Connect at least the primary DGCIS source.")
