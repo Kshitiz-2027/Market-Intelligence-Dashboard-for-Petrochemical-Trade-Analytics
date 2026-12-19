@@ -2889,6 +2889,7 @@ FEATURE_GUIDES = {
         ("Schema validation", "Checks required identifiers, period fields and numeric measures against the expected source structure."),
         ("Duplicate and missing-value checks", "Flags repeated observation keys, missing required fields and missing numeric values without changing the raw files."),
         ("Coverage and value checks", "Finds gaps in monthly reporting periods, invalid numeric cells and negative values that may need source review."),
+        ("Reporting gap detector", "Lists calendar months with no parsed DGCIS observations between the first and last observed months, and exports the gap list for review."),
         ("Validation exports", "Downloads the audit results as CSV or JSON so data-quality findings can be documented or reviewed separately."),
     ],
 }
@@ -8226,6 +8227,58 @@ def render_data_quality_center_fragment():
             "The calendar counts parsed non-blank observation rows in the full loaded DGCIS dataset, not only the currently filtered view. "
             "A blank cell means no parsed observation is present for that month; it does not mean zero trade or prove that the source month was complete."
         )
+
+        # COMMIT 40: REPORTING GAP DETECTOR
+        # Only flags blank calendar months inside the observed dataset span.
+        st.markdown("#### Missing reporting months")
+        observed_periods = pd.PeriodIndex(
+            [f"{int(row.Year)}-{int(row.MonthNum):02d}" for row in coverage_source.itertuples()],
+            freq="M",
+        ).unique().sort_values()
+        expected_periods = pd.period_range(
+            start=observed_periods.min(),
+            end=observed_periods.max(),
+            freq="M",
+        )
+        missing_periods = expected_periods.difference(observed_periods)
+
+        if len(missing_periods) == 0:
+            st.success(
+                "No calendar-month gaps were found between the first and last observed DGCIS months. "
+                "This does not establish that every commodity or partner market reported in every month."
+            )
+        else:
+            gap_export = pd.DataFrame({
+                "Period": [str(period) for period in missing_periods],
+                "Year": [int(period.year) for period in missing_periods],
+                "Month": [period.to_timestamp().strftime("%b") for period in missing_periods],
+                "MonthNum": [int(period.month) for period in missing_periods],
+            })
+            gap_metric_cols = st.columns([1, 2], gap="medium")
+            with gap_metric_cols[0]:
+                st.metric("MONTHS WITH NO PARSED ROWS", f"{len(gap_export):,}")
+            with gap_metric_cols[1]:
+                st.caption(
+                    f"Detected within {observed_periods.min()} to {observed_periods.max()}. "
+                    "Months before the first observation and after the last observation are not classified as gaps."
+                )
+            st.dataframe(
+                gap_export,
+                use_container_width=True,
+                hide_index=True,
+                height=min(320, max(120, 38 * len(gap_export) + 42)),
+            )
+            st.download_button(
+                "Download reporting gaps · CSV",
+                data=gap_export.to_csv(index=False).encode("utf-8-sig"),
+                file_name="petrotrade_missing_reporting_months.csv",
+                mime="text/csv",
+                key="download_reporting_gaps_commit40",
+            )
+            st.caption(
+                "A detected gap means no parsed DGCIS row exists for that calendar month in the loaded dataset. "
+                "It is a review cue—not proof of zero trade, source non-publication, or a missing month for every individual commodity or market."
+            )
 
     st.markdown("#### Validation results")
     if checks_df.empty:
