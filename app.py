@@ -1081,6 +1081,99 @@ div[data-testid="stDataFrame"], [data-testid="stTable"] {
   }
 }
 
+
+
+/* COMMIT 41: RESPONSIVE LAYOUT REFINEMENT
+   Preserve the desktop design while allowing Streamlit column groups to wrap
+   naturally at tablet and phone widths. No analysis or data logic is changed. */
+@media (max-width: 1100px) {
+  div[data-testid="stHorizontalBlock"] {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: stretch !important;
+    column-gap: .75rem !important;
+    row-gap: .75rem !important;
+  }
+  div[data-testid="stHorizontalBlock"] > div[data-testid="column"] {
+    flex: 1 1 235px !important;
+    min-width: min(100%, 235px) !important;
+    width: auto !important;
+  }
+  .workspace-current-copy { max-width: 62ch !important; }
+}
+
+@media (max-width: 760px) {
+  .block-container {
+    padding-left: .75rem !important;
+    padding-right: .75rem !important;
+  }
+  /* Keep navigation and KPI rows compact in two columns on phones. */
+  div[data-testid="stHorizontalBlock"] > div[data-testid="column"] {
+    flex: 1 1 calc(50% - .4rem) !important;
+    min-width: calc(50% - .4rem) !important;
+    width: auto !important;
+  }
+  /* Visualizations need the full available width to remain readable. */
+  div[data-testid="stHorizontalBlock"]:has([data-testid="stPlotlyChart"]) > div[data-testid="column"],
+  div[data-testid="stHorizontalBlock"]:has([data-testid="stDataFrame"]) > div[data-testid="column"],
+  div[data-testid="stHorizontalBlock"]:has([data-testid="stTable"]) > div[data-testid="column"] {
+    flex: 1 1 100% !important;
+    min-width: 100% !important;
+  }
+  /* Stack filter and upload controls rather than squeezing their labels. */
+  [data-testid="stForm"] div[data-testid="stHorizontalBlock"] > div[data-testid="column"],
+  [data-testid="stExpander"] div[data-testid="stHorizontalBlock"]:has([data-testid="stFileUploader"]) > div[data-testid="column"] {
+    flex: 1 1 100% !important;
+    min-width: 100% !important;
+  }
+  .workspace-brandname { font-size: 1rem !important; }
+  .workspace-current-title { font-size: 1rem !important; overflow-wrap: anywhere !important; }
+  .workspace-current-copy { max-width: 100% !important; }
+  .kpi-card { min-height: 112px !important; padding: .85rem !important; }
+  .kpi-label { font-size: .64rem !important; }
+  .kpi-value { font-size: clamp(1.18rem, 5vw, 1.5rem) !important; }
+  .kpi-foot { font-size: .68rem !important; }
+  .scope-strip { gap: .4rem !important; padding: .6rem !important; }
+  .scope-pill { white-space: normal !important; overflow-wrap: anywhere !important; }
+  div[data-testid="stPlotlyChart"] {
+    max-width: 100% !important;
+    padding: .08rem !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+  }
+  [data-testid="stDataFrame"], [data-testid="stTable"] {
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+    overscroll-behavior-inline: contain !important;
+  }
+  [data-testid="stDataFrame"] [role="grid"] { max-width: 100% !important; }
+  div[data-testid="stButton"] > button,
+  [data-testid="stDownloadButton"] button,
+  [data-testid="stFormSubmitButton"] button {
+    min-height: 2.7rem !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere !important;
+  }
+}
+
+@media (max-width: 420px) {
+  .block-container { padding-left: .55rem !important; padding-right: .55rem !important; }
+  .landing-hero { padding: 1.05rem !important; border-radius: 15px !important; }
+  .landing-title { font-size: clamp(1.9rem, 9vw, 2.25rem) !important; }
+  .hero { padding: 1.05rem !important; }
+  .section-title { font-size: 1.2rem !important; }
+  .navbar-hint { font-size: .68rem !important; }
+  .kpi-card { border-radius: 11px !important; }
+  div[data-testid="stHorizontalBlock"] { column-gap: .45rem !important; row-gap: .55rem !important; }
+}
+
+@media (hover: none) {
+  div[data-testid="stPlotlyChart"]:hover,
+  div[data-testid="stButton"] > button:hover { transform: none !important; }
+}
+
 </style>
 """, unsafe_allow_html=True)
 
