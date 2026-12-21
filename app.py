@@ -875,6 +875,13 @@ div[data-testid="stPlotlyChart"] .modebar-btn:hover path { fill: #8FB5FF !import
 }
 .navbar-divider { margin: .8rem 0 1rem !important; }
 
+/* COMMIT 42: keyboard focus is explicit while preserving the existing palette. */
+div[data-testid="stButton"] > button:focus-visible {
+  outline: 3px solid rgba(91,141,239,.78) !important;
+  outline-offset: 2px !important;
+  box-shadow: 0 0 0 4px rgba(91,141,239,.14) !important;
+}
+
 /* Navigation buttons: stable height, legible labels and clear active state */
 div[data-testid="stButton"] > button {
   min-height: 2.85rem !important;
@@ -3054,37 +3061,40 @@ if "petrotrade_active_page" not in st.session_state:
 active_page = st.session_state.get("petrotrade_active_page", "Overview")
 st.markdown(
     "<div class='navbar-heading'><span class='navbar-kicker'>Navigate workspace</span>"
-    "<span class='navbar-hint'>14 analysis, intelligence and reporting views</span></div>",
+    "<span class='navbar-hint'>14 workspace views · current view highlighted</span></div>",
     unsafe_allow_html=True,
 )
-# Split navigation into two readable groups. This gives labels enough room on
-# desktop and allows Streamlit's columns to stack cleanly on smaller screens.
+# COMMIT 42: use a four-column navigation grid so labels remain readable on
+# desktop; existing responsive CSS naturally wraps this to two columns on phones.
 NAV_GROUPS = [
     ("CORE ANALYSIS", NAV_ITEMS[:7]),
     ("INTELLIGENCE & REPORTING", NAV_ITEMS[7:]),
 ]
+NAV_COLUMNS_PER_ROW = 4
 
 for group_label, group_items in NAV_GROUPS:
     st.markdown(
-        f"<div class='navbar-group-label'>{safe(group_label)}</div>",
+        f"<div class='navbar-group-label'>{safe(group_label)} <span style='opacity:.68;'>· {len(group_items)} VIEWS</span></div>",
         unsafe_allow_html=True,
     )
-    nav_columns = st.columns(len(group_items), gap="small")
-    for nav_col, (target_page, nav_label, nav_help) in zip(nav_columns, group_items):
-        with nav_col:
-            clicked = st.button(
-                nav_label,
-                key="petro_nav_" + re.sub(r"[^a-z0-9]+", "_", target_page.lower()).strip("_"),
-                type="primary" if active_page == target_page else "secondary",
-                use_container_width=True,
-                help=nav_help,
-            )
-        if clicked and target_page != active_page:
-            if target_page == "Welcome":
-                st.session_state["petrotrade_workspace_entered"] = False
-            else:
-                st.session_state["petrotrade_active_page"] = target_page
-            st.rerun()
+    for row_start in range(0, len(group_items), NAV_COLUMNS_PER_ROW):
+        nav_row_items = group_items[row_start:row_start + NAV_COLUMNS_PER_ROW]
+        nav_columns = st.columns(len(nav_row_items), gap="small")
+        for nav_col, (target_page, nav_label, nav_help) in zip(nav_columns, nav_row_items):
+            with nav_col:
+                clicked = st.button(
+                    nav_label,
+                    key="petro_nav_" + re.sub(r"[^a-z0-9]+", "_", target_page.lower()).strip("_"),
+                    type="primary" if active_page == target_page else "secondary",
+                    use_container_width=True,
+                    help=nav_help,
+                )
+            if clicked and target_page != active_page:
+                if target_page == "Welcome":
+                    st.session_state["petrotrade_workspace_entered"] = False
+                else:
+                    st.session_state["petrotrade_active_page"] = target_page
+                st.rerun()
 
 st.markdown("<div class='navbar-divider'></div>", unsafe_allow_html=True)
 
@@ -3288,7 +3298,7 @@ with reset_col:
         help="Restore all global analysis filters to their defaults."
     )
 with st.form("global_market_filters", border=True):
-    row_one = st.columns([0.72, 1.10, 1.35, 1.20], gap="medium")
+    row_one = st.columns([0.90, 1.10, 1.35, 1.20], gap="medium")
     with row_one[0]:
         selected_year = st.selectbox(
             "Reporting year",
@@ -3325,7 +3335,7 @@ with st.form("global_market_filters", border=True):
             help="Choose a country to focus pages that use the global partner filter. Concentration and cross-market comparison pages explain their intentional all-market scope.",
         )
 
-    row_two = st.columns([1.15, 1.45, 0.8, 0.9], gap="medium")
+    row_two = st.columns([1.15, 1.45, 1.0, 1.0], gap="medium")
     with row_two[0]:
         selected_categories = st.multiselect(
             "Commodity families",
@@ -3375,7 +3385,7 @@ with st.form("global_market_filters", border=True):
     with filter_action_cols[0]:
         st.form_submit_button("Apply analysis filters  →", type="primary", use_container_width=True)
     with filter_action_cols[1]:
-        st.caption("Choose year, trade flow, months, market and commodity scope, then apply them together. Page-level flow controls can only narrow this global selection.")
+        st.caption("Selections are staged until you apply them. Reset filters restores the latest reporting year, all available months, all partner markets and all commodity chapters. Page-level flow controls can only narrow this global selection.")
 
 if not selected_categories:
     empty_state(
@@ -8484,3 +8494,4 @@ st.markdown(
     "<div class='panel-note'>PetroTrade Intelligence · DGCIS CSV supplied for this project. Commodity groups are derived from HS chapters. The app preserves the distinction between imported, exported, and unverified trade-flow data. Apply global filters to update the workspace; page-level controls refresh their own analysis section. Hover over charts for values; use each chart's modebar to zoom, pan, or download the image.</div>",
     unsafe_allow_html=True,
 )
+
