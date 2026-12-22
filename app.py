@@ -1181,6 +1181,50 @@ div[data-testid="stDataFrame"], [data-testid="stTable"] {
   div[data-testid="stButton"] > button:hover { transform: none !important; }
 }
 
+
+/* COMMIT 43: CHART & TABLE PRESENTATION CONSISTENCY
+   Shared typography, spacing and numeric readability; data and calculations
+   remain unchanged. */
+[data-testid="stDataFrame"] [role="columnheader"] {
+  font-size: .73rem !important;
+  font-weight: 750 !important;
+  letter-spacing: .02em !important;
+  font-variant-numeric: tabular-nums !important;
+  border-bottom: 1px solid var(--pt-border) !important;
+}
+[data-testid="stDataFrame"] [role="gridcell"] {
+  font-size: .78rem !important;
+  font-variant-numeric: tabular-nums !important;
+  border-bottom: 1px solid rgba(130,153,184,.10) !important;
+}
+[data-testid="stDataFrame"] [role="row"]:hover [role="gridcell"] {
+  background-color: rgba(91,141,239,.085) !important;
+}
+[data-testid="stTable"] table {
+  width: 100% !important;
+  border-collapse: separate !important;
+  border-spacing: 0 !important;
+  font-variant-numeric: tabular-nums !important;
+}
+[data-testid="stTable"] th {
+  background: #1A2B44 !important;
+  color: #EAF0F8 !important;
+  font-size: .73rem !important;
+  font-weight: 750 !important;
+  letter-spacing: .02em !important;
+  padding: .68rem .8rem !important;
+  border-bottom: 1px solid var(--pt-border) !important;
+}
+[data-testid="stTable"] td {
+  color: #C9D5E5 !important;
+  font-size: .79rem !important;
+  padding: .62rem .8rem !important;
+  border-bottom: 1px solid rgba(130,153,184,.10) !important;
+}
+[data-testid="stTable"] tr:hover td {
+  background-color: rgba(91,141,239,.085) !important;
+}
+
 </style>
 """, unsafe_allow_html=True)
 
@@ -1438,14 +1482,44 @@ def style_fig(fig, height=360, legend=True):
         plot_bgcolor="rgba(0,0,0,0)",
         font=dict(family="DM Sans, sans-serif", color="#D4DFED", size=12),
         hoverlabel=dict(bgcolor="#17263D", font_color="#F1F6FC", bordercolor="#5B8DEF"),
-        legend=dict(font=dict(color="#B8C7D9", size=11), bgcolor="rgba(0,0,0,0)"),
+        legend=dict(
+            font=dict(color="#B8C7D9", size=11),
+            bgcolor="rgba(0,0,0,0)",
+            borderwidth=0,
+            tracegroupgap=7,
+        ),
         showlegend=legend,
         clickmode="event+select",
         hovermode="closest",
         # Static chart updates avoid browser-side animation work on reruns.
     )
-    fig.update_xaxes(showgrid=False, zeroline=False, linecolor="#3B4F6A", tickfont=dict(color="#A9B9CC"), title_font=dict(color="#C2CFDE"), ticks="outside")
-    fig.update_yaxes(showgrid=True, gridcolor="rgba(139,160,188,.16)", zeroline=False, linecolor="#3B4F6A", tickfont=dict(color="#A9B9CC"), title_font=dict(color="#C2CFDE"), ticks="outside")
+    # Keep axes visually consistent while allowing each chart's existing
+    # tickformat, prefixes, suffixes and titles to remain intact.
+    fig.update_xaxes(
+        showgrid=False,
+        zeroline=False,
+        linecolor="#3B4F6A",
+        tickfont=dict(color="#A9B9CC", size=10),
+        title_font=dict(color="#C2CFDE", size=11),
+        ticks="outside",
+        automargin=True,
+        separatethousands=True,
+        showexponent="none",
+        title_standoff=8,
+    )
+    fig.update_yaxes(
+        showgrid=True,
+        gridcolor="rgba(139,160,188,.16)",
+        zeroline=False,
+        linecolor="#3B4F6A",
+        tickfont=dict(color="#A9B9CC", size=10),
+        title_font=dict(color="#C2CFDE", size=11),
+        ticks="outside",
+        automargin=True,
+        separatethousands=True,
+        showexponent="none",
+        title_standoff=8,
+    )
     return fig
 
 
@@ -8494,4 +8568,3 @@ st.markdown(
     "<div class='panel-note'>PetroTrade Intelligence · DGCIS CSV supplied for this project. Commodity groups are derived from HS chapters. The app preserves the distinction between imported, exported, and unverified trade-flow data. Apply global filters to update the workspace; page-level controls refresh their own analysis section. Hover over charts for values; use each chart's modebar to zoom, pan, or download the image.</div>",
     unsafe_allow_html=True,
 )
-
