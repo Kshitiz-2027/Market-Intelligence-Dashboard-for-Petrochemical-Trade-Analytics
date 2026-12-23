@@ -275,7 +275,22 @@ button[kind="primary"]:hover { background:#C95C3B !important; border-color:#C95C
     font-size: .78rem;
     font-weight: 650;
     margin-top: 8px;
+    line-height: 1.5;
 }
+.empty-state-action-label {
+    display: block;
+    color: #68727D;
+    font-size: .66rem;
+    font-weight: 800;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    margin-bottom: 2px;
+}
+.empty-state-warning { border-left-color: #C18A2C; }
+.empty-state-warning .empty-state-mark { background: #F7EEDB; color: #946516; }
+.empty-state-error { border-left-color: #C94B4B; }
+.empty-state-error .empty-state-mark { background: #F8E4E2; color: #A93434; }
+.empty-state[role="alert"] { outline: none; }
 .info-panel { background:#F0EEE8; border:1px solid #E3DED4; border-left:3px solid #E46F4A; border-radius:8px 14px 8px 14px; padding:1rem 1.15rem; margin:.4rem 0 .95rem; color:#4B5D68; line-height:1.6; }
 .info-panel b { color:#172A3A; }
 .panel-note { color:#7A838B; font-size:.75rem; line-height:1.48; }
@@ -804,6 +819,12 @@ a:hover { color: #B7D0FF !important; }
 .empty-state-mark { background: #1D3454 !important; color: var(--pt-accent) !important; }
 .empty-state-title { color: var(--pt-text) !important; }
 .empty-state-message { color: var(--pt-muted) !important; }
+.empty-state-action-label { color: var(--pt-muted) !important; }
+.empty-state-warning { border-left-color: #D6A64B !important; }
+.empty-state-warning .empty-state-mark { background: #3A301D !important; color: #E5BC68 !important; }
+.empty-state-error { border-left-color: #DF7777 !important; }
+.empty-state-error .empty-state-mark { background: #3D252B !important; color: #F09A9A !important; }
+.empty-state-action { color: var(--pt-accent) !important; }
 div[data-testid="stPlotlyChart"] { background: var(--pt-surface) !important; border: 1px solid var(--pt-border) !important; border-radius: 13px !important; }
 div[data-testid="stPlotlyChart"]:hover { border-color: rgba(91,141,239,.55) !important; }
 [data-testid="stDataFrame"], [data-testid="stTable"] { background: var(--pt-surface) !important; border-color: var(--pt-border) !important; }
@@ -1425,31 +1446,31 @@ def insight_card(mark, label, text):
         unsafe_allow_html=True,
     )
 
-def empty_state(title, message, next_step=None):
-    """
-    Display a consistent, user-friendly empty state.
-    """
+def empty_state(title, message, next_step=None, severity="info"):
+    """Render an accessible empty state with a clear recovery hint."""
+    severity = str(severity).lower().strip()
+    if severity not in {"info", "warning", "error"}:
+        severity = "info"
+
+    severity_mark = {"info": "i", "warning": "!", "error": "×"}[severity]
+    live_role = "alert" if severity == "error" else "status"
+    live_mode = "assertive" if severity == "error" else "polite"
 
     action_html = (
-        f"<div class='empty-state-action'>"
+        "<div class='empty-state-action'>"
+        "<span class='empty-state-action-label'>Suggested next step</span>"
         f"{safe(next_step)}</div>"
         if next_step else ""
     )
 
     st.markdown(
         f"""
-        <div class="empty-state">
-            <div class="empty-state-mark">i</div>
-
+        <div class="empty-state empty-state-{severity}"
+             role="{live_role}" aria-live="{live_mode}">
+            <div class="empty-state-mark" aria-hidden="true">{severity_mark}</div>
             <div class="empty-state-content">
-                <div class="empty-state-title">
-                    {safe(title)}
-                </div>
-
-                <div class="empty-state-message">
-                    {safe(message)}
-                </div>
-
+                <div class="empty-state-title">{safe(title)}</div>
+                <div class="empty-state-message">{safe(message)}</div>
                 {action_html}
             </div>
         </div>
@@ -3198,7 +3219,12 @@ with st.expander("Data sources · verify direction or connect import/export file
         st.caption("For a real import/export comparison, load direction-verified files with matching HS chapters and comparable reporting months. The app never infers direction from values.")
 
 if not DATA_FILE.exists() and base_bytes is None:
-    st.info("Upload a primary DGCIS CSV in Data connections to start the analysis.")
+    empty_state(
+        "Primary DGCIS dataset required",
+        "No primary trade file is available yet, so the analysis workspace cannot be populated.",
+        "Expand the Data sources panel above and upload your primary DGCIS CSV to continue.",
+        severity="warning",
+    )
     st.stop()
 
 try:
@@ -3206,12 +3232,32 @@ try:
     export_bytes = exports_upload.getvalue() if exports_upload is not None else None
     data = assemble_trade_data(base_bytes, base_flow, import_bytes, export_bytes)
 except Exception as exc:
-    st.error(f"Unable to read one of the DGCIS files: {exc}")
-    st.info("Check that each file has HS Code, HS Description, Country Name, and monthly *_USD_Mn columns.")
+    empty_state(
+        "Trade CSV could not be parsed",
+        str(exc),
+        "Check the required identifier columns and confirm that at least one monthly value column follows the expected naming format.",
+        severity="error",
+    )
+    with st.expander("Expected DGCIS CSV structure", expanded=False):
+        st.markdown(
+            "Each file must contain the identifier columns **HS Code**, "
+            "**HS Description**, and **Country Name**, plus one or more monthly "
+            "value columns. Monthly headers must use the month name, year, and "
+            "`_USD_Mn` suffix."
+        )
+        st.code(
+            "HS Code,HS Description,Country Name,January-2025_USD_Mn",
+            language="text",
+        )
     st.stop()
 
 if data.empty:
-    st.error("No valid trade records were found in the selected CSV files.")
+    empty_state(
+        "No valid monthly observations found",
+        "The CSV files were read, but no rows contained a usable HS code, reporting month, and numeric trade value.",
+        "Check that monthly values are numeric and that the month columns contain valid dates and the `_USD_Mn` suffix.",
+        severity="warning",
+    )
     st.stop()
 
 # Cache compact metadata in the user's session. Navigation between pages should not
@@ -3487,7 +3533,12 @@ if not selected_month_labels:
 
 months_present = sorted([MONTH_ORDER.index(m) + 1 for m in selected_month_labels])
 if not months_present:
-    st.error("No months are available for the selected reporting year.")
+    empty_state(
+        "No reporting months available",
+        "The selected reporting year has no months available in the currently loaded trade data.",
+        "Choose another reporting year or verify the source file's monthly columns.",
+        severity="warning",
+    )
     st.stop()
 
 # Reuse the selected DGCIS filter frames when only workspace navigation changes.
