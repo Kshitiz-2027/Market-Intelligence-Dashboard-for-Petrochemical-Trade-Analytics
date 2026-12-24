@@ -1875,6 +1875,7 @@ def build_commodity_ledger(current_data, prior_data, commodity_names, available_
     return pd.DataFrame(rows)
 
 
+@st.cache_data(show_spinner=False, max_entries=4)
 def build_excel_report(
     current_data,
     prior_data,
@@ -2119,6 +2120,7 @@ def build_excel_report(
 
 
 
+@st.cache_data(show_spinner=False, max_entries=4)
 def build_partner_comparison_report(summary, monthly, commodity, metadata):
     """Create a formatted Excel workbook for the currently selected market pair."""
     output = BytesIO()
@@ -8064,6 +8066,7 @@ def _quality_check(check_rows, source, check, status, detail, affected=0):
     })
 
 
+@st.cache_data(show_spinner=False, max_entries=8)
 def _quality_audit_dgcis_bytes(payload, source_label):
     """Audit the raw, wide DGCIS CSV before parser transformations discard blanks."""
     checks = []
@@ -8460,9 +8463,9 @@ def render_data_quality_center_fragment():
         # Only flags blank calendar months inside the observed dataset span.
         st.markdown("#### Missing reporting months")
         observed_periods = pd.PeriodIndex(
-            [f"{int(row.Year)}-{int(row.MonthNum):02d}" for row in coverage_source.itertuples()],
+            [f"{int(row.Year)}-{int(row.MonthNum):02d}" for row in monthly_coverage.itertuples()],
             freq="M",
-        ).unique().sort_values()
+        ).sort_values()
         expected_periods = pd.period_range(
             start=observed_periods.min(),
             end=observed_periods.max(),
