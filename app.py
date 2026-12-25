@@ -1246,6 +1246,124 @@ div[data-testid="stDataFrame"], [data-testid="stTable"] {
   background-color: rgba(91,141,239,.085) !important;
 }
 
+/* COMMIT 46: ACCESSIBILITY & VISUAL POLISH
+   Strengthen keyboard visibility, control readability and non-colour affordances. */
+:root {
+  --pt-focus-ring: #B8D0FF;
+  --pt-control-label: #DCE6F4;
+  --pt-placeholder: #AFC0D5;
+}
+
+/* Keep links distinguishable without relying on colour alone. */
+a {
+  text-decoration: underline !important;
+  text-decoration-thickness: 1px !important;
+  text-underline-offset: 3px !important;
+}
+a:hover { text-decoration-thickness: 2px !important; }
+
+/* Improve contrast and hierarchy for labels, helper text and placeholders. */
+[data-testid="stWidgetLabel"] p,
+[data-testid="stWidgetLabel"] label,
+[data-testid="stCheckbox"] label,
+[data-testid="stRadio"] label,
+[data-testid="stSelectbox"] label,
+[data-testid="stMultiSelect"] label,
+[data-testid="stSlider"] label,
+[data-testid="stDateInput"] label,
+[data-testid="stNumberInput"] label,
+[data-testid="stTextInput"] label,
+[data-testid="stTextArea"] label,
+[data-testid="stFileUploader"] label {
+  color: var(--pt-control-label) !important;
+  font-weight: 650 !important;
+  line-height: 1.4 !important;
+}
+[data-testid="stCaptionContainer"],
+[data-testid="stWidgetHelp"],
+[data-testid="stMarkdownContainer"] small {
+  color: #B4C2D5 !important;
+}
+[data-testid="stTextInput"] input::placeholder,
+[data-testid="stNumberInput"] input::placeholder,
+[data-testid="stTextArea"] textarea::placeholder {
+  color: var(--pt-placeholder) !important;
+  opacity: 1 !important;
+}
+
+/* A consistent high-visibility focus ring for keyboard users. */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[role="combobox"]:focus-visible,
+[role="checkbox"]:focus-visible,
+[role="radio"]:focus-visible,
+[role="slider"]:focus-visible,
+[data-testid="stCheckbox"]:focus-within,
+[data-testid="stRadio"]:focus-within,
+[data-testid="stFileUploaderDropzone"]:focus-within,
+[data-testid="stDateInput"]:focus-within,
+[data-testid="stNumberInput"]:focus-within,
+[data-testid="stTextArea"]:focus-within {
+  outline: 3px solid var(--pt-focus-ring) !important;
+  outline-offset: 3px !important;
+  box-shadow: 0 0 0 2px rgba(184,208,255,.16) !important;
+}
+
+/* Comfortable pointer/touch targets for compact choice controls. */
+[data-testid="stCheckbox"] label,
+[data-testid="stRadio"] label {
+  min-height: 2.35rem !important;
+  align-items: center !important;
+}
+[data-testid="stFileUploader"] [data-testid="stFileUploaderDropzone"] {
+  border: 1px dashed #6684AE !important;
+  border-radius: 10px !important;
+}
+[data-testid="stFileUploader"] button,
+[data-testid="stDownloadButton"] button,
+[data-testid="stFormSubmitButton"] button {
+  min-height: 2.65rem !important;
+}
+
+/* Disabled states remain legible while clearly communicating unavailability. */
+button:disabled,
+input:disabled,
+textarea:disabled,
+[data-testid="stCheckbox"] [aria-disabled="true"],
+[data-testid="stRadio"] [aria-disabled="true"] {
+  opacity: .68 !important;
+  cursor: not-allowed !important;
+}
+
+/* Make Plotly's toolbar keyboard-focusable cues consistent with form controls. */
+[data-testid="stPlotlyChart"] .modebar-btn:focus-visible {
+  outline: 2px solid var(--pt-focus-ring) !important;
+  outline-offset: 2px !important;
+  border-radius: 4px !important;
+}
+
+@media (prefers-contrast: more) {
+  :root { --pt-border: #7890B2; }
+  [data-testid="stDataFrame"], [data-testid="stTable"],
+  [data-testid="stForm"], [data-testid="stExpander"] {
+    border: 1px solid #7890B2 !important;
+  }
+  a { text-decoration-thickness: 2px !important; }
+}
+@media (forced-colors: active) {
+  button:focus-visible, a:focus-visible, input:focus-visible,
+  textarea:focus-visible, select:focus-visible,
+  [role="combobox"]:focus-visible, [role="checkbox"]:focus-visible,
+  [role="radio"]:focus-visible, [role="slider"]:focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 3px !important;
+    box-shadow: none !important;
+  }
+}
+
 </style>
 """, unsafe_allow_html=True)
 
