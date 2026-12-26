@@ -1893,6 +1893,19 @@ def build_contribution_summary(current_frame, prior_frame, group_column):
 
     current_values = aggregate(current_frame, "Current value (US$ M)")
     prior_values = aggregate(prior_frame, "Prior value (US$ M)")
+
+    # Keep the output schema stable when both frames are empty or every row
+    # has a missing contributor key. Without this guard, concat/reset_index()
+    # can produce an ``index`` column instead of the expected group column.
+    if current_values.empty and prior_values.empty:
+        return pd.DataFrame(columns=[
+            "Contributor",
+            "Current value (US$ M)",
+            "Prior value (US$ M)",
+            "Change (US$ M)",
+            "YoY change (%)",
+        ])
+
     summary = pd.concat([current_values, prior_values], axis=1).fillna(0).reset_index()
     summary = summary.rename(columns={group_column: "Contributor"})
     summary["Change (US$ M)"] = (
